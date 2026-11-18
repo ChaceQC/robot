@@ -27,15 +27,15 @@ from robot_napcat.message import Message
 from robot_napcat.message_parts.builder import MessageBuilder
 from robot_napcat.reply_parts.planner import MessageSendPlanner
 from robot_napcat.reply_parts.sending import NapCatMessageSenderMixin
+from plugins._shared.ai_media.image_inputs import ImageInputError, materialize_image, read_image_bytes
+from plugins._shared.ai_media.images import ImageStore, validate_image
+from plugins._shared.ai_media.sending import MessageSender, ReplyTarget
 from plugins.ai_talk.features.ai_talk import TalkController
 from plugins.ai_talk.features import ai_talk, session_commands
-from plugins.ai_talk.messaging.images import ImageStore, validate_image
 from plugins.ai_talk.messaging.inputs import MessageSource, normalize_input, prepare_talk
-from plugins.ai_talk.messaging.sending import MessageSender, ReplyTarget
 from plugins.ai_talk.services import chat_client
 from plugins.ai_talk.sessions import state
 from plugins.ai_talk.settings.runtime import TalkSettings, read_settings, save_settings
-from plugins.gpt_image.services.image_inputs import ImageInputError, materialize_image, read_image_bytes
 
 
 def text(value):
@@ -472,8 +472,13 @@ class AiTalkFoundationTests(unittest.TestCase):
         self.assertTrue(all(item["type"] == "node" for item in args[1]["messages"]))
 
     def test_plain_text_survives_optional_cache_maintenance_failure(self):
-        with patch.object(self.images, "cleanup", side_effect=OSError("cache locked")):
+        save_settings(self.storage, {"image_generation_enabled": True})
+        with (
+            patch.object(self.images, "cleanup", side_effect=OSError("cache locked")),
+            patch("plugins.ai_talk.services.executor.GenerationService") as generation,
+        ):
             lease = self.run_message(message("#ds hello"))
+        generation.assert_not_called()
         self.assertEqual(self.storage.repositories.ai_run.get(lease.run_id)["status"], "completed")
         self.assertEqual(state.snapshot("101")["cnt"], 1)
 
@@ -591,10 +596,10 @@ class AiTalkFoundationTests(unittest.TestCase):
             validate_image(payload, replace(TalkSettings(), max_image_pixels=1))
         with self.assertRaises(ImageInputError):
             validate_image(b"\x89PNG\r\n\x1a\nbroken", TalkSettings())
-        with patch("plugins.ai_talk.messaging.images.importlib.util.find_spec", return_value=None):
+        with patch("plugins._shared.ai_media.images.importlib.util.find_spec", return_value=None):
             with self.assertRaisesRegex(ImageInputError, "Pillow"):
                 validate_image(payload, TalkSettings())
-        with patch("plugins.ai_talk.messaging.images.subprocess.run", side_effect=subprocess.TimeoutExpired("decoder", 1)):
+        with patch("plugins._shared.ai_media.images.subprocess.run", side_effect=subprocess.TimeoutExpired("decoder", 1)):
             with self.assertRaisesRegex(ImageInputError, "超时"):
                 validate_image(payload, TalkSettings())
         incoming = message(parts=[text("#ds 看图"), *[image_segment(payload)] * 5])

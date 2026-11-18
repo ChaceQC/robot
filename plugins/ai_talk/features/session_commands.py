@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from plugins.ai_talk.messaging.sending import MessageSender, ReplyTarget
+from plugins._shared.ai_media.sending import MessageSender, ReplyTarget
 from plugins.ai_talk.sessions import state
 from plugins.ai_talk.settings.config import MAX_AI_TALK
 

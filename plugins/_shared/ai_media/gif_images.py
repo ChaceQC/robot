@@ -9,7 +9,7 @@ import time
 from typing import Any, Callable
 from uuid import uuid4
 
-from plugins.gpt_image.services.image_inputs import ImageInputError
+from .image_inputs import ImageInputError
 
 
 PROCESSING_VERSION = "validated-gif-v1"

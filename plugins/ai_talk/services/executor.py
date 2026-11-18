@@ -7,11 +7,16 @@ import threading
 import time
 from dataclasses import replace
 from types import MappingProxyType
-from typing import Any, Callable
+from typing import Any
 
+from robot_core.foundation.bounded_io import OperationCapacityError, bounded_call
 from robot_core.observability import logger
+from plugins._shared.ai_media.delivery import deliver_answer
+from plugins._shared.ai_media.generation import GenerationError, GenerationService
+from plugins._shared.ai_media.image_delivery import deliver_images
+from plugins._shared.ai_media.image_inputs import ImageInputError
+from plugins._shared.ai_media.sending import DeliveryError, MessageSender, ReplyTarget
 from plugins.ai_talk.messaging.inputs import ConversationInput, build_user_message
-from plugins.ai_talk.messaging.sending import DeliveryError, MessageSender, ReplyTarget
 from plugins.ai_talk.services import chat_client
 from plugins.ai_talk.services.context import ContextImageLimitError, ImageCapabilityError, select_context
 from plugins.ai_talk.services.tool_registry import ToolContext, ToolFailure, ToolRegistry, ToolResult
@@ -19,12 +24,8 @@ from plugins.ai_talk.services.usage import TokenUsage, summarize_usage
 from plugins.ai_talk.sessions import state
 from plugins.ai_talk.settings.config import MAX_TOOL_ROUNDS, SYSTEM_PROMPT_VERSION, TOOLS_CONFIG_VERSION
 from plugins.ai_talk.settings.runtime import TalkSettings
-from plugins.gpt_image.services.image_inputs import ImageInputError
-from plugins.gpt_image.services.generation import GenerationError, GenerationService
 
 
-# 同步 I/O 可能无法立即终止，总数有硬上限。模型/查询的迟到结果不能回写会话或触发新动作。
-_operation_slots = threading.BoundedSemaphore(32)
 WAIT_NOTICE_SECONDS = 15.0
 TOOL_LABELS = {
     "now_time": "查询时间", "web_search": "联网搜索", "get_gold_price": "查询金价",
@@ -32,64 +33,10 @@ TOOL_LABELS = {
 }
 
 
-class OperationCapacityError(RuntimeError):
-    pass
-
-
 class BudgetExceeded(RuntimeError):
     def __init__(self, code: str = "time_budget") -> None:
         self.code = code
         super().__init__("本轮执行预算已用尽")
-
-
-def bounded_call(
-    function: Callable[[], Any], *, cancel_event: threading.Event,
-    deadline: float, operation_event: threading.Event | None = None,
-) -> Any:
-    if cancel_event.is_set():
-        raise InterruptedError("本轮已停止")
-    if time.monotonic() >= deadline:
-        raise TimeoutError("执行超时")
-    if not _operation_slots.acquire(blocking=False):
-        raise OperationCapacityError("后台请求已达到上限")
-    completed = threading.Event()
-    result: list[Any] = []
-    errors: list[BaseException] = []
-
-    def work() -> None:
-        try:
-            if cancel_event.is_set() or (operation_event and operation_event.is_set()):
-                raise InterruptedError("本轮已停止")
-            if time.monotonic() >= deadline:
-                raise TimeoutError("执行超时")
-            result.append(function())
-        except BaseException as exc:
-            errors.append(exc)
-        finally:
-            _operation_slots.release()
-            completed.set()
-
-    try:
-        threading.Thread(target=work, name="ai-bounded-io", daemon=True).start()
-    except BaseException:
-        _operation_slots.release()
-        raise
-    try:
-        while True:
-            if cancel_event.is_set():
-                raise InterruptedError("本轮已停止")
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("执行超时")
-            if completed.wait(min(0.05, remaining)):
-                if cancel_event.is_set():
-                    raise InterruptedError("本轮已停止")
-                if errors:
-                    raise errors[0]
-                return result[0]
-    finally:
-        if not completed.is_set() and operation_event is not None:
-            operation_event.set()
 
 
 def _tool_error(exc: Exception) -> ToolResult:
@@ -116,7 +63,7 @@ class SingleTurnExecutor:
         self.images = images
         self.sender = sender
         self.registry = registry or ToolRegistry()
-        self.generation = GenerationService(storage, images)
+        self.generation: GenerationService | None = None
 
     def check_active(self) -> None:
         self.lease.check_cancelled()
@@ -269,7 +216,7 @@ class SingleTurnExecutor:
             raise ToolFailure("invalid_tool_response", "工具结果格式无效。")
         if result.images:
             operation_id = result.data.get("operation_id") if isinstance(result.data, dict) else None
-            record = self.generation.operations.get(operation_id or "", self.lease.user_id)
+            record = self.storage.repositories.image_operation.get(operation_id or "", self.lease.user_id)
             if record is None or record["status"] != "completed" or any(image not in record["image_ids"] for image in result.images):
                 raise ToolFailure("image_access_denied", "工具不能返回未确认或不属于当前用户的图片。")
         content = result.content()
@@ -325,6 +272,8 @@ class SingleTurnExecutor:
             return ToolResult.failure("tool_budget", "本轮工具预算已用尽；请整理已有结果并说明未完成部分。")
         self.result_chars = self.settings.max_tool_result_chars
         if result is None:
+            if spec.return_type == "image" and self.settings.image_generation_enabled and self.generation is None:
+                self.generation = GenerationService(self.storage, self.images)
             for attempt in range(self.settings.max_tool_attempts):
                 self.check_active()
                 if self.tool_attempts >= self.settings.max_tool_calls or time.monotonic() >= self.tool_deadline:
@@ -494,79 +443,30 @@ class SingleTurnExecutor:
 
     def _deliver(self, answer: str) -> None:
         self.lease.check_cancelled()
-        if self.generated_operations:
-            self._deliver_images(answer)
-            return
-        delivery = {"status": "sending", "attempts": 1, "started_at": time.time()}
-        if not state.update_run(self.lease, send_status="sending", delivery=delivery):
-            return
-
-        def send() -> str:
-            message_id = self.sender.send_answer(
-                self.target, answer, self.source_name, timeout=self.settings.delivery_timeout_seconds,
+        if not self.generated_operations:
+            status = deliver_answer(
+                self.runs, self.sender, self.target, self.lease.run_id, answer, self.source_name,
+                cancel_event=self.lease.cancel_event, timeout=self.settings.delivery_timeout_seconds,
             )
-            receipt = {**delivery, "status": "sent", "message_ids": [message_id], "completed_at": time.time(), "error_code": ""}
-            try:
-                self.runs.record_delivery(self.lease.run_id, receipt)
-            except Exception as exc:
-                logger.logger.warning("AI 回执保存暂未完成 error_type=%s", type(exc).__name__)
-            return message_id
-
-        try:
-            message_id = bounded_call(
-                send,
-                cancel_event=self.lease.cancel_event,
-                deadline=time.monotonic() + self.settings.delivery_timeout_seconds,
-            )
-        except Exception as exc:
-            status = exc.status if isinstance(exc, DeliveryError) else "failed" if isinstance(exc, OperationCapacityError) else "unknown"
-            delivery.update(status=status, error_code="delivery_failed" if status == "failed" else "delivery_unknown")
-            self.runs.record_delivery(self.lease.run_id, delivery, error_code=delivery["error_code"])
             if status == "failed":
-                self._notice("回复已生成，但发送失败；可使用查看历史对话读取结果。")
-            logger.logger.warning("AI 最终投递未完成 status=%s error_type=%s", status, type(exc).__name__)
-        else:
-            delivery.update(status="sent", message_ids=[message_id], completed_at=time.time())
-            self.runs.record_delivery(self.lease.run_id, delivery)
-
-    def _deliver_images(self, answer: str) -> None:
-        preparation_cancelled = threading.Event()
-
-        def check_delivery() -> None:
-            self.lease.check_cancelled()
-            if preparation_cancelled.is_set():
-                raise TimeoutError("图片发送准备已超时")
-
+                self._notice("回复已生成，但发送失败；可在私聊使用查看历史对话读取结果。")
+            return
         try:
-            bounded_call(
-                lambda: self.generation.deliver(
-                    operation_ids=self.generated_operations, user_id=self.lease.user_id, run_id=self.lease.run_id,
-                    target=self.target, sender=self.sender, text=answer, settings=self.settings,
-                    source_name=self.source_name, check_cancelled=check_delivery,
-                ), cancel_event=self.lease.cancel_event,
-                deadline=time.monotonic() + self.settings.delivery_timeout_seconds,
-                operation_event=preparation_cancelled,
+            deliver_images(
+                self.storage, self.images, operation_ids=self.generated_operations, run_id=self.lease.run_id,
+                target=self.target, sender=self.sender, text=answer, settings=self.settings,
+                source_name=self.source_name, cancel_event=self.lease.cancel_event,
             )
+        except InterruptedError:
+            return
         except Exception as exc:
-            cancelled = isinstance(exc, InterruptedError)
-            if self.runs.finish_pending_delivery(
-                self.lease.run_id, "skipped" if cancelled else "failed",
-                "cancelled" if cancelled else "delivery_preparation_failed",
-            ):
-                if not cancelled:
-                    self._notice(str(exc) if isinstance(exc, (GenerationError, ImageInputError)) else "图片已保存，发送准备未完成；可使用 #ds 重发图片，重发不再扣次。")
-                return
-            if self.runs.get(self.lease.run_id)["send_status"] in {"sent", "skipped"}:
-                return
-            if isinstance(exc, GenerationError):
-                self.runs.record_delivery(self.lease.run_id, {"status": "failed", "error_code": exc.code}, error_code=exc.code)
-                self._notice(str(exc))
-                return
-            status = exc.status if isinstance(exc, DeliveryError) else "failed" if isinstance(exc, (OperationCapacityError, ImageInputError)) else "unknown"
-            self.generation.record_delivery(self.generated_operations, self.lease.user_id, self.lease.run_id, {
-                "status": status, "error_code": "delivery_" + status,
-            })
-            self._notice("图片已保存，" + ("发送失败" if status == "failed" else "投递状态暂未确认") + "；可使用 #ds 重发图片 或 #gpt 重发，重发不会再次生成或扣次。")
+            if isinstance(exc, (GenerationError, ImageInputError)):
+                text = str(exc)
+            else:
+                status = "投递状态暂未确认" if isinstance(exc, DeliveryError) and exc.status == "unknown" else "发送未完成"
+                text = f"图片已保存，{status}；可使用 #ds 重发图片 或 #gpt 重发，重发不会再次生成或扣次。"
+            self._notice(text)
+            logger.logger.warning("AI 图片投递未完成 error_type=%s", type(exc).__name__)
 
     def _failure(self, exc: Exception) -> None:
         status, code = "failed", type(exc).__name__

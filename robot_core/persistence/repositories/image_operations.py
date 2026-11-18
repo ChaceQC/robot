@@ -17,6 +17,14 @@ def _json(value: Any) -> str:
 class ImageOperationRepository(SQLiteRepository):
     """两个生图入口共用的预约、结果、计次和投递记录。"""
 
+    _initialized_worker: str | None = None
+
+    def initialize_worker(self, worker_token: str) -> None:
+        with self.lock:
+            if self._initialized_worker != worker_token:
+                self.recover(worker_token)
+                self._initialized_worker = worker_token
+
     @staticmethod
     def _record(row: Any) -> dict[str, Any] | None:
         if row is None:
@@ -178,11 +186,19 @@ class ImageOperationRepository(SQLiteRepository):
                 self.conn.execute(
                     """UPDATE ai_image_operations SET send_status=?, delivery=?, updated_at=?
                        WHERE operation_id=? AND user_id=? AND json_extract(delivery, '$.run_id')=?
-                       AND (send_status!='sent' OR ?='sent')
-                       AND (?!='unknown' OR send_status!='failed')""",
-                    (status, _json({**delivery, "run_id": run_id}), self.now(), operation_id,
-                     str(user_id), run_id, status, status),
+                       AND send_status IN ('sending', 'unknown')""",
+                    (status, _json({**delivery, "run_id": run_id}), self.now(), operation_id, str(user_id), run_id),
                 )
+
+    def mark_delivery_unknown(self, operation_ids: list[str], user_id: str, run_id: str) -> None:
+        with self.lock, self.conn:
+            self.conn.executemany(
+                """UPDATE ai_image_operations SET send_status='unknown', updated_at=?,
+                   delivery=json_set(delivery, '$.status', 'unknown', '$.error_code', 'delivery_unknown')
+                   WHERE operation_id=? AND user_id=? AND json_extract(delivery, '$.run_id')=?
+                   AND send_status='sending'""",
+                ((self.now(), operation_id, str(user_id), run_id) for operation_id in operation_ids),
+            )
 
     def recover(self, worker_token: str) -> None:
         with self.lock, self.conn:

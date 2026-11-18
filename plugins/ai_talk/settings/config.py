@@ -43,3 +43,4 @@ SYSTEM_PROMPT = (
 TOOLS_CONFIG_VERSION = "ai-talk-tools-r4-v1"
 # 请求 schema 和执行器注册表来自同一个固定定义，保持名称、顺序和校验一致。
 TOOLS_CONFIG = tool_definitions()
+READ_ONLY_TOOLS_CONFIG = tool_definitions(include_images=False)

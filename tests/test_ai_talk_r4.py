@@ -15,16 +15,16 @@ from unittest.mock import Mock, patch
 
 import requests
 
+from plugins._shared.ai_media import generation, image_generator
+from plugins._shared.ai_media.image_inputs import ImageInputError
+from plugins._shared.ai_media.sending import DeliveryError, ReplyTarget
 from plugins.ai_talk.messaging.inputs import MessageSource, prepare_talk
-from plugins.ai_talk.messaging.sending import DeliveryError, ReplyTarget
 from plugins.ai_talk.services import executor
 from plugins.ai_talk.services.tool_registry import TOOL_SPECS, ToolFailure, ToolRegistry
 from plugins.ai_talk.sessions import state
 from plugins.ai_talk.settings.runtime import TalkSettings, save_settings
 from plugins.gpt_image.features.gpt_image import ImageCommandController
-from plugins.gpt_image.services import generation, image_generator
-from plugins.gpt_image.services.generation import GenerationError, GenerationService
-from plugins.gpt_image.services.image_inputs import ImageInputError
+from plugins._shared.ai_media.generation import GenerationError
 from robot_terminal.services.table_service.crud import TerminalTableCrudService
 from robot_terminal.services.table_service.schema import TerminalTableSchemaGuard
 from tests import test_ai_talk_foundation as fixtures
@@ -118,7 +118,10 @@ class ImageGenerationTests(unittest.TestCase):
             fixtures.completion(None, [call("generate_image", arguments, "one"), call("generate_image", arguments, "two")]),
             fixtures.completion("图片已生成。"), fixtures.completion("继续解释图片。"),
         )
-        first = self.run_message(fixtures.message("#ds 画一只蓝色小鸟", mid="generate"))
+        operations = self.storage.repositories.image_operation
+        with patch.object(operations, "recover", wraps=operations.recover) as recover:
+            first = self.run_message(fixtures.message("#ds 画一只蓝色小鸟", mid="generate"))
+        recover.assert_not_called()  # 独立入口已初始化；首次对话生图不重复恢复。
         record = self.storage.repositories.ai_run.get(first.run_id)
         self.assertEqual((record["status"], record["send_status"]), ("completed", "sent"))
         self.assertEqual(self.upstream.call_count, 1)
@@ -535,6 +538,7 @@ class ImageGenerationTests(unittest.TestCase):
         self.responses(fixtures.completion(None, [call("generate_image", image_arguments())]), fixtures.completion("生图未启用。"))
         lease = self.run_message(fixtures.message("#ds 画一张图", mid="disabled"))
         self.assertEqual(self.storage.repositories.ai_run.get(lease.run_id)["checkpoint"]["calls"][0]["result"]["error_code"], "image_generation_disabled")
+        self.assertTrue({"generate_image", "edit_image"}.isdisjoint(tool["name"] for tool in self.calls[0]["tools"]))
         run_id, source = self.image_run(mid="private-source")
         image_id = self.images.capture_bytes("101", self.output, source, run_id, TalkSettings(), lambda: None)
         with self.assertRaises(GenerationError) as failure:

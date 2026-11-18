@@ -6,18 +6,20 @@ from uuid import uuid4
 
 from robot_core.observability import logger
 from robot_napcat.message import Message
+from plugins._shared.ai_media.generation import GenerationError, GenerationService
+from plugins._shared.ai_media.image_delivery import deliver_images
+from plugins._shared.ai_media.image_inputs import ImageInputError
+from plugins._shared.ai_media.images import ImageStore
+from plugins._shared.ai_media.sending import DeliveryError, MessageSender, ReplyTarget
 from plugins.ai_talk.features import session_commands as commands
-from plugins.ai_talk.messaging.images import ImageStore
 from plugins.ai_talk.messaging.inputs import (
     BLACKLIST_COMMANDS, InputError, PreparedTalk, normalize_input, prepare_talk,
 )
-from plugins.ai_talk.messaging.sending import MessageSender, ReplyTarget
 from plugins.ai_talk.services import chat_client
 from plugins.ai_talk.services.executor import SingleTurnExecutor
 from plugins.ai_talk.sessions import state
 from plugins.ai_talk.settings.config import MAX_AI_TALK
 from plugins.ai_talk.settings.runtime import TalkSettings, read_settings
-from plugins.gpt_image.services.generation import GenerationError, GenerationService
 
 
 _UNPREPARED = object()
@@ -156,23 +158,24 @@ class TalkController:
                 )
             self.runs.update(run_id, status="completed", send_status="sent")
         except Exception as exc:
-            self.runs.update(run_id, status="failed", send_status="failed", error_code=type(exc).__name__)
+            status = exc.status if isinstance(exc, DeliveryError) else "failed"
+            self.runs.update(run_id, status="failed", send_status=status, error_code=type(exc).__name__)
             logger.logger.warning("AI 管理命令失败 error_type=%s", type(exc).__name__)
 
     def _resend_images(self, target: ReplyTarget, run_id: str, settings: TalkSettings) -> None:
+        operation_ids = []
         try:
             service = GenerationService(self.storage, self.images)
             operation_ids = service.prepare_resend(target.user_id, run_id)
-            service.deliver(
-                operation_ids=operation_ids, user_id=target.user_id, run_id=run_id,
+            deliver_images(
+                self.storage, self.images, operation_ids=operation_ids, run_id=run_id,
                 target=target, sender=self.sender, text="重发已保存的图片，本次不再扣生图次数。",
                 settings=settings, explicit=True,
             )
         except Exception as exc:
-            record = self.runs.get(run_id)
-            if record and record["send_status"] == "pending":
-                self.runs.update(run_id, status="failed", send_status="failed", error_code="image_resend_failed")
-            self._notice(target, str(exc) if isinstance(exc, GenerationError) else "图片重发未完成，已有结果仍保留；请稍后重试。")
+            if not operation_ids:
+                self.runs.update(run_id, status="failed", send_status="skipped", error_code="image_resend_failed")
+            self._notice(target, str(exc) if isinstance(exc, (GenerationError, ImageInputError)) else "图片重发未完成，已有结果仍保留；请稍后重试。")
             logger.logger.warning("AI 图片重发未完成 error_type=%s", type(exc).__name__)
 
 

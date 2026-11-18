@@ -14,13 +14,14 @@ from robot_napcat.message_parts.reply_resolution import (
     REPLY_RESOLUTION_ERROR_KEY,
     RESOLVED_REPLY_MESSAGE_KEY,
 )
-from plugins.ai_talk.messaging.images import ImageStore
+from plugins._shared.ai_media.generation import GenerationError, GenerationService, WORKER_TOKEN
+from plugins._shared.ai_media.gif_images import cleanup_gifs
+from plugins._shared.ai_media.image_delivery import deliver_images
+from plugins._shared.ai_media.image_inputs import ImageInputError, MAX_EDIT_INPUTS, MAX_SOURCE_IMAGE_BYTES
+from plugins._shared.ai_media.images import ImageStore
+from plugins._shared.ai_media.sending import MessageSender, ReplyTarget
 from plugins.ai_talk.messaging.inputs import MessageSource
-from plugins.ai_talk.messaging.sending import MessageSender, ReplyTarget
 from plugins.ai_talk.settings.runtime import read_settings
-from plugins.gpt_image.services.generation import GenerationError, GenerationService, WORKER_TOKEN
-from plugins.gpt_image.services.gif_images import cleanup_gifs
-from plugins.gpt_image.services.image_inputs import ImageInputError, MAX_EDIT_INPUTS, MAX_SOURCE_IMAGE_BYTES
 
 
 def _message_text(msg: Message) -> str:
@@ -196,8 +197,8 @@ class ImageCommandController:
                     "kind": "image_command", "worker_token": WORKER_TOKEN,
                     "result_images": list(result.image_ids), "image_operations": operation_ids,
                 })
-            self.generation.deliver(
-                operation_ids=operation_ids, user_id=target.user_id, run_id=run_id, target=target,
+            deliver_images(
+                self.storage, self.images, operation_ids=operation_ids, run_id=run_id, target=target,
                 sender=self.sender, text=caption, settings=settings, explicit=resend,
             )
         except Exception as exc:
@@ -206,8 +207,6 @@ class ImageCommandController:
                 logger.logger.warning("GPT Image 已投递，附加记录未完成 error_type=%s", type(exc).__name__)
                 return
             if record and record["status"] == "completed":
-                if record["send_status"] == "pending":
-                    self.runs.record_delivery(run_id, {"status": "failed"}, error_code="delivery_failed")
                 text = str(exc) if isinstance(exc, (GenerationError, ImageInputError)) else "图片已保存，但投递失败或状态未知；使用 #gpt 重发 可复用结果，不会再次生成或扣次。"
             else:
                 code = exc.code if isinstance(exc, GenerationError) else "image_input_error" if isinstance(exc, ImageInputError) else "image_error"

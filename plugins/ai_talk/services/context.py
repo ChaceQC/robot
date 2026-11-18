@@ -6,9 +6,9 @@ from dataclasses import dataclass
 from itertools import chain
 from typing import Any, Callable
 
-from plugins.ai_talk.settings.config import SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION, TOOLS_CONFIG
+from plugins._shared.ai_media.image_inputs import ImageInputError
+from plugins.ai_talk.settings.config import READ_ONLY_TOOLS_CONFIG, SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION, TOOLS_CONFIG
 from plugins.ai_talk.settings.runtime import TalkSettings
-from plugins.gpt_image.services.image_inputs import ImageInputError
 
 
 # 旧历史可能包含此标记；不再根据旧 token 窗口裁剪请求。
@@ -82,6 +82,7 @@ def _validate_pairs(messages: list[dict[str, Any]]) -> None:
 @dataclass(frozen=True, slots=True)
 class ContextSelection:
     messages: list[dict[str, Any]]
+    tools: list[dict[str, Any]]
     omitted_turns: int
     estimated_input_tokens: int
     image_count: int
@@ -171,6 +172,7 @@ def select_context(
             content[index] = {"type": "text", "text": f"[历史图片不可用：{reason}。]"}
             compacted = True
 
-    tokens = _text_tokens(json.dumps(TOOLS_CONFIG, ensure_ascii=False, separators=(",", ":")))
+    tools = TOOLS_CONFIG if settings.image_generation_enabled else READ_ONLY_TOOLS_CONFIG
+    tokens = _text_tokens(json.dumps(tools, ensure_ascii=False, separators=(",", ":")))
     tokens += sum(_message_cost(message, settings.context_image_tokens) for message in prepared)
-    return ContextSelection(prepared, 0, tokens, image_count, compacted)
+    return ContextSelection(prepared, tools, 0, tokens, image_count, compacted)

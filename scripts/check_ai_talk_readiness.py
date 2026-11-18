@@ -22,9 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from plugins._shared.ai_media.config import get_settings
 from plugins.ai_talk.settings.providers import provider_profile
 from plugins.ai_talk.settings.runtime import TalkSettings, read_settings
-from plugins.gpt_image.config import get_settings
 from robot_core.configuration.config.facade import Config
 
 

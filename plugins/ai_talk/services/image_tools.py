@@ -1,12 +1,12 @@
 from __future__ import annotations
 
+from plugins._shared.ai_media.generation import GenerationError
+from plugins._shared.ai_media.image_inputs import ImageInputError
 from plugins.ai_talk.services.tool_registry import ToolContext, ToolResult
-from plugins.gpt_image.services.generation import GenerationError
-from plugins.gpt_image.services.image_inputs import ImageInputError
 
 
 def _generate(context: ToolContext, prompt: str, image_ids: tuple[str, ...], regenerate: bool) -> ToolResult:
-    if context.image_service is None or not context.image_settings.image_generation_enabled:
+    if context.image_service is None:
         return ToolResult.failure("image_generation_disabled", "AI 对话内生图尚未启用；独立 #gpt 入口仍按原配置提供服务。")
     if any(image_id not in context.image_ids for image_id in image_ids):
         return ToolResult.failure("image_access_denied", "请只选择当前对话明确提供的图片引用；有歧义时先询问用户。")

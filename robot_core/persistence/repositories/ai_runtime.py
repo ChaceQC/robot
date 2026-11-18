@@ -51,6 +51,14 @@ class AiRunRepository(SQLiteRepository):
             row = self.conn.execute("SELECT * FROM ai_runs WHERE run_id=?", (run_id,)).fetchone()
         return self._record(row) if row else None
 
+    def begin_delivery(self, run_id: str, delivery: dict[str, Any]) -> bool:
+        with self.lock, self.conn:
+            return self.conn.execute(
+                """UPDATE ai_runs SET send_status='sending', delivery=?, updated_at=?
+                   WHERE run_id=? AND status='completed' AND send_status='pending'""",
+                (_json(delivery), self.now(), run_id),
+            ).rowcount == 1
+
     def record_delivery(self, run_id: str, delivery: dict[str, Any], *, error_code: str = "") -> None:
         """迟到的真实回执可补齐投递状态；本地等待超时不能覆盖已确认的结果。"""
         status = delivery["status"]
@@ -63,11 +71,20 @@ class AiRunRepository(SQLiteRepository):
                    error_code=CASE WHEN ?='sent' AND error_code LIKE 'delivery_%' THEN ''
                                    WHEN ?!='sent' THEN ? ELSE error_code END,
                    updated_at=? WHERE run_id=?
-                   AND (send_status!='sent' OR ?='sent')
-                   AND (?!='unknown' OR send_status!='failed')""",
+                   AND send_status IN ('sending', 'unknown')""",
                 (status, _json(delivery), status, _json(delivery.get("message_ids", [])),
-                 status, status, error_code, self.now(), run_id, status, status),
+                 status, status, error_code, self.now(), run_id),
             )
+
+    def mark_delivery_unknown(self, run_id: str) -> bool:
+        """本地等待结束时，只补记尚未取得结果的在途投递。"""
+        with self.lock, self.conn:
+            return self.conn.execute(
+                """UPDATE ai_runs SET send_status='unknown', error_code='delivery_unknown', updated_at=?,
+                   delivery=json_set(delivery, '$.status', 'unknown', '$.error_code', 'delivery_unknown')
+                   WHERE run_id=? AND send_status='sending'""",
+                (self.now(), run_id),
+            ).rowcount == 1
 
     def cancel_delivery(self, run_id: str) -> None:
         with self.lock, self.conn:
@@ -81,7 +98,7 @@ class AiRunRepository(SQLiteRepository):
             )
 
     def finish_pending_delivery(self, run_id: str, status: str, error_code: str) -> bool:
-        """只关闭尚未发出的投递；与图片发送预约互斥，不能把在途消息记成未发送。"""
+        """只关闭尚未领取的投递，不能把在途消息记成未发送。"""
         if status not in {"failed", "skipped"}:
             raise ValueError("无效的发送准备结束状态")
         with self.lock, self.conn:

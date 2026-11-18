@@ -9,9 +9,9 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
+from plugins._shared.ai_media import generation, image_generator
 from plugins.ai_talk.settings.runtime import save_settings
 from plugins.gpt_image.features import gpt_image
-from plugins.gpt_image.services import generation, image_generator
 from robot_core.commands.models import CmdType
 from robot_core.commands.router import CommandRouter
 from tests import test_ai_talk_foundation as fixtures
@@ -266,7 +266,7 @@ class GifCommandTests(unittest.TestCase):
     def test_gif_postprocess_input_error_reports_safe_reason_without_retry(self):
         msg = fixtures.message("#gptgif 一只小鸟", mid="gif-postprocess-error")
         error = generation.ImageInputError("GIF 解码超时，请缩小图片后重试。")
-        with patch("plugins.gpt_image.services.gif_images.capture_gif", side_effect=error) as capture:
+        with patch("plugins._shared.ai_media.gif_images.capture_gif", side_effect=error) as capture:
             with patch.object(generation.logger.logger, "warning") as warning:
                 self.run_gpt(msg)
                 self.assertIsNone(self.run_gpt(msg))
@@ -287,7 +287,7 @@ class GifCommandTests(unittest.TestCase):
         secret = "private-response-or-credential"
         error = RuntimeError(secret)
         error.status_code = 503
-        with patch("plugins.gpt_image.services.gif_images.capture_gif", side_effect=error):
+        with patch("plugins._shared.ai_media.gif_images.capture_gif", side_effect=error):
             with patch.object(generation.logger.logger, "warning") as warning:
                 self.run_gpt(fixtures.message("#gptgif 私密提示词", mid="gif-internal-error"))
         self.assertIn("上游已返回结果，但本地图片处理、保存或计次失败", repr(self.reply.sent))

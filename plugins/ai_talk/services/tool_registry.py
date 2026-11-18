@@ -173,8 +173,8 @@ TOOL_SPECS = (
 )
 
 
-def tool_definitions() -> list[dict[str, Any]]:
-    return [spec.definition() for spec in TOOL_SPECS]
+def tool_definitions(*, include_images: bool = True) -> list[dict[str, Any]]:
+    return [spec.definition() for spec in TOOL_SPECS if include_images or spec.return_type != "image"]
 
 
 class ToolRegistry:

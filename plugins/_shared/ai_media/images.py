@@ -11,12 +11,15 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 from uuid import uuid4
 
 from robot_core.foundation.paths import DATA_DIR
-from plugins.ai_talk.settings.runtime import TalkSettings
-from plugins.gpt_image.services.image_inputs import ImageInputError, image_extension, read_image_bytes
+
+from .image_inputs import ImageInputError, image_extension, read_image_bytes
+
+if TYPE_CHECKING:
+    from plugins.ai_talk.settings.runtime import TalkSettings
 
 
 PROCESSING_VERSION = "validated-source-v1"

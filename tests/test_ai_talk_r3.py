@@ -10,8 +10,8 @@ from dataclasses import replace
 from email.message import Message as Headers
 from unittest.mock import Mock, patch
 
+from plugins._shared.ai_media.sending import DeliveryError
 from plugins.ai_talk.features.ai_talk import TalkController
-from plugins.ai_talk.messaging.sending import DeliveryError
 from plugins.ai_talk.services import executor, tool_functions
 from plugins.ai_talk.services.context import select_context
 from plugins.ai_talk.services.tool_registry import TOOL_SPECS, ToolContext, ToolFailure, ToolRegistry, ToolResult
@@ -335,7 +335,7 @@ class ExecutorTests(unittest.TestCase):
             self.assertEqual(self.run_record(lease)["send_status"], "unknown")
             release.set()
             self.assertTrue(received.wait(2))
-        record_delivery(lease.run_id, {"status": "unknown", "attempts": 1})
+        self.assertFalse(self.storage.repositories.ai_run.mark_delivery_unknown(lease.run_id))
         self.storage.repositories.ai_run.cancel_delivery(lease.run_id)
         record = self.run_record(lease)
         self.assertEqual(record["send_status"], "sent")
@@ -384,12 +384,20 @@ class ExecutorTests(unittest.TestCase):
 
     def test_fast_tool_round_only_sends_final_reply(self):
         self.responses(fixtures.completion(None, [call("web_search", {"query": "one"})]), fixtures.completion(None, [call("web_search", {"query": "two"}, "two")]), fixtures.completion("final"))
-        with patch.object(tool_functions, "web_search", return_value=ToolResult(True, "result")):
+        runs = self.storage.repositories.ai_run
+        with (
+            patch.object(tool_functions, "web_search", return_value=ToolResult(True, "result")),
+            patch.object(runs, "record_delivery", wraps=runs.record_delivery) as record_delivery,
+        ):
             lease = self.run_message(fixtures.message("#ds search"))
         record = self.run_record(lease)
         self.assertEqual(len(self.reply.sent), 1)
         self.assertIn("final", repr(self.reply.sent[0][2]))
         self.assertEqual(record["reply_ids"], [self.reply.sent[0][3]])
+        record_delivery.assert_called_once()
+        run_id, receipt = record_delivery.call_args.args
+        self.assertEqual(run_id, lease.run_id)
+        self.assertEqual((receipt["status"], receipt["message_ids"]), ("sent", record["reply_ids"]))
 
     def test_consecutive_tools_share_one_wait_notice_and_only_final_reply_is_indexed(self):
         self.responses(

@@ -8,20 +8,22 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Callable
+from typing import Any
 from uuid import uuid4
 
 from robot_core.observability import logger
-from plugins.gpt_image import config as image_config
-from plugins.gpt_image.services.image_inputs import ImageInputError, image_extension, read_image_bytes
+
+from . import config as image_config
+from .image_inputs import ImageInputError, image_extension, read_image_bytes
 
 
 WORKER_TOKEN = uuid4().hex
+IMAGE_RESULT_MISSING = "没有可用的已生成图片，请先生成图片。"
 
 
 def generate_images(**kwargs: Any) -> list[str]:
     # 未启用生图时不提前导入上游生成依赖。
-    from plugins.gpt_image.services.image_generator import generate_images as request_images
+    from .image_generator import generate_images as request_images
 
     return request_images(**kwargs)
 
@@ -45,10 +47,6 @@ _MESSAGES = {
     "image_capacity": "当前生图请求较多，请稍后再试；本次没有调用生图服务。",
     "image_quota": "你的生图次数已达上限；已有结果仍可重发，不再扣次。",
     "generation_unknown": "上游生成结果未知，没有自动重试。请先等待；确认需要重新生成时再明确提出。",
-    "image_result_missing": "没有可用的已生成图片，请先生成图片。",
-    "image_delivery_busy": "图片正在发送，请等待投递结果。",
-    "image_delivery_unknown": "上次图片投递状态未知，没有自动重发；确认需要时使用 #gpt 重发 或 #ds 重发图片。",
-    "delivery_already_started": "本次投递已处理或已停止，没有重复发送。",
 }
 
 
@@ -57,7 +55,7 @@ class GenerationService:
         self.storage, self.images = storage, images
         self.operations = storage.repositories.image_operation
         self.runs = storage.repositories.ai_run
-        self.operations.recover(WORKER_TOKEN)
+        self.operations.initialize_worker(WORKER_TOKEN)
 
     @staticmethod
     def _check(cancel_event: threading.Event, deadline: float) -> None:
@@ -112,7 +110,7 @@ class GenerationService:
                 for image_id in record["image_ids"]:
                     image = self.images.repository.get(image_id, user_id)
                     if image is not None and image["media_type"] == "image/gif":
-                        from plugins.gpt_image.services.gif_images import resolve_gif
+                        from .gif_images import resolve_gif
 
                         resolve_gif(self.images, image, user_id, run_id, settings, lambda: self._check(cancel_event, deadline))
                     else:
@@ -154,7 +152,7 @@ class GenerationService:
                 if output_format == "gif":
                     content = base64.b64decode(value)
                     if content.startswith((b"GIF87a", b"GIF89a")):
-                        from plugins.gpt_image.services.gif_images import capture_gif
+                        from .gif_images import capture_gif
 
                         outputs.append(capture_gif(self.images, user_id, content, source, run_id, settings, lambda: None))
                     else:
@@ -185,59 +183,10 @@ class GenerationService:
                 message = _MESSAGES[code] if unknown else str(exc) if isinstance(exc, ImageInputError) else "图片生成未完成，本次没有计入成功生图次数。"
             raise GenerationError(code, message, operation_id=operation_id) from None
 
-    def results(self, operation_ids: list[str], user_id: str) -> list[dict[str, Any]]:
-        records = [self.operations.get(operation_id, user_id) for operation_id in dict.fromkeys(operation_ids)]
-        if not records or any(record is None or record["status"] != "completed" for record in records):
-            raise GenerationError("image_result_missing", _MESSAGES["image_result_missing"])
-        return records
-
-    def record_delivery(self, operation_ids: list[str], user_id: str, run_id: str, delivery: dict[str, Any]) -> None:
-        self.runs.record_delivery(run_id, delivery, error_code=delivery.get("error_code", ""))
-        self.operations.record_delivery(operation_ids, user_id, run_id, delivery)
-
-    def deliver(
-        self, *, operation_ids: list[str], user_id: str, run_id: str, target: Any,
-        sender: Any, text: str, settings: Any, source_name: str = "", explicit: bool = False,
-        check_cancelled: Callable[[], None] = lambda: None,
-    ) -> str:
-        from plugins.ai_talk.messaging.sending import DeliveryError
-
-        records = self.results(operation_ids, user_id)
-        image_ids = list(dict.fromkeys(image_id for record in records for image_id in record["image_ids"]))
-        images = []
-        for image_id in image_ids:
-            image = self.images.repository.get(image_id, user_id)
-            if image is not None and image["media_type"] == "image/gif":
-                from plugins.gpt_image.services.gif_images import resolve_gif
-
-                images.append(resolve_gif(self.images, image, user_id, run_id, settings, check_cancelled))
-            else:
-                images.append(self.images.resolve(image_id, user_id, run_id, settings, check_cancelled))
-        check_cancelled()
-        delivery = {"status": "sending", "attempts": 1, "started_at": time.time(), "worker_token": WORKER_TOKEN}
-        refusal = self.operations.begin_delivery(operation_ids, user_id, run_id, delivery, explicit=explicit)
-        if refusal:
-            raise GenerationError(refusal, _MESSAGES[refusal])
-        try:
-            message_id = sender.send_images(target, text, images, source_name, timeout=settings.delivery_timeout_seconds)
-        except Exception as exc:
-            status = exc.status if isinstance(exc, DeliveryError) else "unknown"
-            self.record_delivery(operation_ids, user_id, run_id, {
-                **delivery, "status": status, "completed_at": time.time(), "error_code": "delivery_" + status,
-            })
-            raise
-        receipt = {**delivery, "status": "sent", "message_ids": [message_id], "completed_at": time.time()}
-        self.record_delivery(operation_ids, user_id, run_id, receipt)
-        try:
-            self.images.associate_sent(image_ids, user_id, self.runs.get(run_id)["source"], message_id)
-        except Exception as exc:
-            logger.logger.warning("图片来源关联暂未更新 error_type=%s", type(exc).__name__)
-        return message_id
-
     def prepare_resend(self, user_id: str, run_id: str) -> list[str]:
         records = self.operations.latest_batch(user_id)
         if not records:
-            raise GenerationError("image_result_missing", _MESSAGES["image_result_missing"])
+            raise GenerationError("image_result_missing", IMAGE_RESULT_MISSING)
         operation_ids = [record["operation_id"] for record in records]
         image_ids = list(dict.fromkeys(image_id for record in records for image_id in record["image_ids"]))
         self.runs.update(run_id, status="completed", result="重发已保存的图片。", checkpoint={

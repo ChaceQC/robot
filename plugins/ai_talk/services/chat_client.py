@@ -11,7 +11,6 @@ from plugins.ai_talk.services.context import ContextSelection
 from plugins.ai_talk.services.responses_stream import (
     CompletionCancelled, CompletionError, StreamCompletion, stream_completion,
 )
-from plugins.ai_talk.settings.config import TOOLS_CONFIG
 from plugins.ai_talk.settings.providers import ProviderProfile, provider_profile
 
 
@@ -73,7 +72,7 @@ def build_completion_request(
     request = {
         "model": profile.model,
         "input": _encode_response_input(selection.messages),
-        "tools": prepare_response_tools(TOOLS_CONFIG),
+        "tools": prepare_response_tools(selection.tools),
         "tool_choice": "auto",
     }
     if profile.reasoning_effort is not None:
