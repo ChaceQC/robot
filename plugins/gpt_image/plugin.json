@@ -1,0 +1,15 @@
+{
+  "name": "gpt_image",
+  "display_name": "GPT 图片与 GIF 生成",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "description": "使用 GPT Image 生成图片或 GIF，也支持合并引用图片和本条附图进行编辑。",
+  "dependencies": ["openai", "requests", {"module": "PIL", "package": "pillow"}],
+  "features": {
+    "gpt_image": {
+      "display_name": "GPT 生图、GIF 与图片编辑",
+      "description": "#gpt 提示词生图，#gptgif 生成 GIF；均可合并引用图片和本条附图，引用图片在前；重发复用结果，与 AI 对话内生图共用额度。",
+      "trigger": "#gpt"
+    }
+  }
+}

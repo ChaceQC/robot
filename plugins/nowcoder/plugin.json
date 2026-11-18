@@ -1,0 +1,26 @@
+{
+  "name": "nowcoder",
+  "display_name": "牛客题目",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "description": "牛客题库工具：随机抽取牛客竞赛题并发送题面截图。",
+  "dependencies": [
+    "requests",
+    {
+      "module": "bs4",
+      "package": "beautifulsoup4"
+    },
+    "selenium",
+    {
+      "module": "PIL",
+      "package": "pillow"
+    }
+  ],
+  "features": {
+    "random_nowcoder_problem": {
+      "display_name": "随机牛客题目",
+      "description": "用户使用 #随机牛客题目 随机抽取一道牛客竞赛题。",
+      "trigger": "#随机牛客题目"
+    }
+  }
+}

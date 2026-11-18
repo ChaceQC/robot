@@ -1,0 +1,15 @@
+{
+  "name": "ai_talk",
+  "display_name": "AI 对话",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "description": "按 QQ 号接续的原生图文对话、可靠查询工具、图片生成编辑、结果重发与会话控制。",
+  "dependencies": ["ddgs", "openai", "requests"],
+  "features": {
+    "ai_talk": {
+      "display_name": "AI 对话",
+      "description": "DS / Luna 共享本人历史，支持前缀与可选 @/引用触发、图文、生成编辑、图片重发、停止与历史管理。",
+      "trigger": "#ds / #luna；@ 与引用按设置启用"
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "fun",
+  "display_name": "趣味功能",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "description": "趣味文本与随机内容插件。",
+  "dependencies": ["requests"],
+  "features": {
+    "fun": {
+      "display_name": "趣味合集",
+      "description": "一言、吃什么、猫图、狗图等趣味命令。",
+      "trigger": "趣味命令触发词"
+    }
+  }
+}

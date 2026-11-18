@@ -1,0 +1,15 @@
+{
+  "name": "at_message",
+  "display_name": "被艾特查询",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "description": "被艾特查询功能。",
+  "dependencies": [],
+  "features": {
+    "at_message": {
+      "display_name": "被艾特查询",
+      "description": "用户使用 #谁艾特我 查询近期被艾特消息。",
+      "trigger": "#谁艾特我"
+    }
+  }
+}

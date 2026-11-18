@@ -1,0 +1,22 @@
+{
+  "name": "music",
+  "display_name": "点歌",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "description": "点歌功能：点歌、选歌。",
+  "dependencies": [
+    "requests"
+  ],
+  "features": {
+    "music_search": {
+      "display_name": "点歌搜索",
+      "description": "用户使用 #点歌 歌名 搜索歌曲并返回候选列表。",
+      "trigger": "#点歌"
+    },
+    "music_choice": {
+      "display_name": "选择歌曲",
+      "description": "用户使用 #选歌 序号 选择点歌搜索结果。",
+      "trigger": "#选歌"
+    }
+  }
+}

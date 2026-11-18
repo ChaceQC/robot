@@ -1,0 +1,160 @@
+body {
+    background: #f4f7f9;
+    font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    margin: 0;
+}
+
+.card {
+    background: white;
+    width: 600px;
+    border-radius: 16px;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.08);
+    overflow: hidden;
+}
+
+.header {
+    background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
+    color: white;
+    padding: 20px;
+    text-align: center;
+}
+
+.header h2 {
+    margin: 0;
+    font-size: 20px;
+    letter-spacing: 2px;
+}
+
+.content {
+    padding: 25px;
+}
+
+.charts-container {
+    display: flex;
+    justify-content: space-around;
+    margin-bottom: 30px;
+}
+
+.chart-box {
+    text-align: center;
+}
+
+.pie-wrapper {
+    width: 140px;
+    height: 140px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.05);
+    position: relative;
+    margin-bottom: 10px;
+}
+
+.cpu-pie {
+    background: conic-gradient(
+        #a855f7 0deg var(--cpu-p-end),
+        #3b82f6 var(--cpu-p-end) var(--cpu-o-end),
+        #e5e7eb var(--cpu-o-end) 360deg
+    );
+}
+
+.mem-pie {
+    background: conic-gradient(
+        #a855f7 0deg var(--mem-p-end),
+        #3b82f6 var(--mem-p-end) var(--mem-o-end),
+        #e5e7eb var(--mem-o-end) 360deg
+    );
+}
+
+.pie-inner {
+    width: 100px;
+    height: 100px;
+    background: white;
+    border-radius: 50%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+}
+
+.perc-val {
+    font-size: 20px;
+    font-weight: bold;
+    color: #333;
+}
+
+.perc-label {
+    font-size: 11px;
+    color: #999;
+}
+
+.legend {
+    display: flex;
+    justify-content: center;
+    gap: 15px;
+    margin-bottom: 25px;
+    font-size: 12px;
+}
+
+.legend-item {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+}
+
+.stats-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+
+.stat-box {
+    background: #fcfdfe;
+    padding: 12px 16px;
+    border-radius: 10px;
+    border: 1px solid #edf2f7;
+}
+
+.label {
+    font-size: 12px;
+    color: #718096;
+    margin-bottom: 4px;
+}
+
+.value {
+    font-size: 15px;
+    font-weight: 600;
+    color: #2d3748;
+}
+
+.blue-line {
+    border-left: 4px solid #3b82f6;
+}
+
+.orange-line {
+    border-left: 4px solid #ed8936;
+}
+
+.purple-line {
+    border-left: 4px solid #a855f7;
+}
+
+.footer {
+    background: #fafbfc;
+    padding: 12px;
+    text-align: center;
+    font-size: 11px;
+    color: #a0aec0;
+    border-top: 1px solid #f0f4f8;
+}

@@ -1,0 +1,25 @@
+{
+  "name": "group_notice",
+  "display_name": "入退群提示",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "description": "入退群提示功能：入群欢迎、退群提示。",
+  "dependencies": [],
+  "features": {
+    "group_increase": {
+      "display_name": "入群欢迎",
+      "description": "新成员入群时发送欢迎消息。",
+      "trigger": "群成员增加通知"
+    },
+    "group_decrease": {
+      "display_name": "退群提示",
+      "description": "成员退群或被踢时发送提示。",
+      "trigger": "群成员减少通知"
+    },
+    "group_blacklist": {
+      "display_name": "入退群提示群黑名单",
+      "description": "管理不发送入群欢迎和退群提示的群。",
+      "trigger": "#添加入退群提示黑名单 / #删除入退群提示黑名单 / #查看入退群提示黑名单"
+    }
+  }
+}

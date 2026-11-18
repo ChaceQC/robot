@@ -1,0 +1,23 @@
+{
+  "name": "stats_system",
+  "display_name": "发言排行",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "description": "统计排行功能：今日/昨日发言排行。",
+  "dependencies": [
+    "requests",
+    "selenium"
+  ],
+  "features": {
+    "talk_rank_today": {
+      "display_name": "今日发言排行",
+      "description": "用户使用 #今日发言排行 查看当前群今日发言排行。",
+      "trigger": "#今日发言排行"
+    },
+    "talk_rank_yesterday": {
+      "display_name": "昨日发言排行",
+      "description": "用户使用 #昨日发言排行 查看当前群昨日发言排行。",
+      "trigger": "#昨日发言排行"
+    }
+  }
+}

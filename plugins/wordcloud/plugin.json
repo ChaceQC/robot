@@ -1,0 +1,25 @@
+{
+  "name": "wordcloud",
+  "display_name": "词云",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "description": "词云功能：群词云图、我的词云图。",
+  "dependencies": [
+    "jieba",
+    "wordcloud",
+    "matplotlib",
+    "numpy"
+  ],
+  "features": {
+    "group_word_cloud": {
+      "display_name": "群词云图",
+      "description": "用户使用 #群词云图 生成当前群发言词云。",
+      "trigger": "#群词云图"
+    },
+    "my_word_cloud": {
+      "display_name": "我的词云图",
+      "description": "用户使用 #我的词云图 生成个人发言词云。",
+      "trigger": "#我的词云图"
+    }
+  }
+}

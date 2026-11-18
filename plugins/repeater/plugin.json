@@ -1,0 +1,15 @@
+{
+  "name": "repeater",
+  "display_name": "复读",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "description": "复读与表情复读插件。",
+  "dependencies": [],
+  "features": {
+    "repeater": {
+      "display_name": "复读",
+      "description": "检测群内重复消息并跟随复读。",
+      "trigger": "重复消息"
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "weather",
+  "display_name": "天气",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "description": "天气查询插件。",
+  "dependencies": ["requests"],
+  "features": {
+    "weather": {
+      "display_name": "天气",
+      "description": "查询城市天气。",
+      "trigger": "#天气"
+    }
+  }
+}

@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>用户菜单</title>
+    <style>
+        body {
+            font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+            background-color: #f8f9fa;
+            color: #333;
+            line-height: 1.6;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        
+        h1 {
+            text-align: center;
+            color: #2c3e50;
+            padding-bottom: 15px;
+            border-bottom: 2px solid #3498db;
+            margin-bottom: 30px;
+        }
+        
+        .menu-section {
+            background-color: white;
+            border-radius: 8px;
+            padding: 20px;
+            margin-bottom: 20px;
+            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
+        }
+        
+        .section-title {
+            font-size: 1.3rem;
+            color: #2980b9;
+            margin-bottom: 15px;
+            padding-left: 10px;
+            border-left: 4px solid #3498db;
+        }
+        
+        .command-item {
+            padding: 8px 0;
+            border-bottom: 1px dashed #eee;
+            margin-left: 10px;
+        }
+        
+        .command-item:last-child {
+            border-bottom: none;
+        }
+        
+        .command-code {
+            background-color: #f1f8ff;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-family: monospace;
+            color: #d63384;
+            margin: 0 2px;
+        }
+        
+        .command-num {
+            display: inline-block;
+            width: 20px;
+            text-align: center;
+            margin-right: 5px;
+            color: #7f8c8d;
+        }
+        
+        footer {
+            text-align: center;
+            margin-top: 40px;
+            color: #7f8c8d;
+            font-size: 0.9rem;
+            padding-top: 20px;
+            border-top: 1px solid #eee;
+        }
+    </style>
+</head>
+<body>
+    <h1>用户功能菜单</h1>
+    
+    <div class="menu-section">
+        <div class="section-title">自助头衔功能</div>
+        <div class="command-item">
+            <span class="command-num">(1)</span> 我要头衔 xxx
+        </div>
+        <div class="command-item">
+            <span class="command-num">(2)</span> <code class="command-code">#头衔违禁词列表</code>
+        </div>
+    </div>
+    
+    <div class="menu-section">
+        <div class="section-title">Deepseek问答</div>
+        <div class="command-item">
+            <span class="command-num">(1)</span> <code class="command-code">#ds</code> xxx
+        </div>
+        <div class="command-item">
+            <span class="command-num">(2)</span> <code class="command-code">#ds 查看剩余轮次</code>
+        </div>
+        <div class="command-item">
+            <span class="command-num">(3)</span> <code class="command-code">#ds 清空对话记录</code>
+        </div>
+    </div>
+    
+    <div class="menu-section">
+        <div class="section-title">查询进群时间</div>
+        <div class="command-item">
+            <span class="command-num">(1)</span> <code class="command-code">#查询进群时间</code>
+        </div>
+        <div class="command-item">
+            <span class="command-num">(2)</span> <code class="command-code">#查询进群时间@xxx</code>
+        </div>
+    </div>
+    
+    <div class="menu-section">
+        <div class="section-title">群昵称功能</div>
+        <div class="command-item">
+            <span class="command-num">(1)</span> <code class="command-code">#固定群昵称</code> xxx
+        </div>
+        <div class="command-item">
+            <span class="command-num">(2)</span> <code class="command-code">#修改固定昵称</code> xxx
+        </div>
+    </div>
+    
+    <div class="menu-section">
+        <div class="section-title">百科查询</div>
+        <div class="command-item">
+            <span class="command-num">(1)</span> <code class="command-code">#百科</code> xxx
+        </div>
+    </div>
+    
+    <div class="menu-section">
+        <div class="section-title">通义文生图</div>
+        <div class="command-item">
+            <span class="command-num">(1)</span> <code class="command-code">#ty</code> xxx
+        </div>
+    </div>
+    
+    <div class="menu-section">
+        <div class="section-title">定时消息</div>
+        <div class="command-item">
+            <span class="command-num">(1)</span> <code class="command-code">#定时消息</code>
+        </div>
+    </div>
+    
+    <div class="menu-section">
+        <div class="section-title">其他功能</div>
+        <div class="command-item">
+            <span class="command-num">(1)</span> <code class="command-code">#看头像@xxx</code>
+        </div>
+        <div class="command-item">
+            <span class="command-num">(2)</span> <code class="command-code">#动漫一言</code>
+        </div>
+        <div class="command-item">
+            <span class="command-num">(3)</span> <code class="command-code">#今天吃什么</code>
+        </div>
+        <div class="command-item">
+            <span class="command-num">(4)</span> <code class="command-code">#疯狂星期四</code>
+        </div>
+        <div class="command-item">
+            <span class="command-num">(5)</span> <code class="command-code">#随机动漫图片</code>
+        </div>
+        <div class="command-item">
+            <span class="command-num">(6)</span> <code class="command-code">#绕口令</code>
+        </div>
+        <div class="command-item">
+            <span class="command-num">(7)</span> <code class="command-code">#逆天对话</code>
+        </div>
+        <div class="command-item">
+            <span class="command-num">(8)</span> <code class="command-code">#壁纸</code>
+        </div>
+        <div class="command-item">
+            <span class="command-num">(9)</span> <code class="command-code">#随机美女图片</code>
+        </div>
+        <div class="command-item">
+            <span class="command-num">(10)</span> <code class="command-code">#今日发言排行</code>
+        </div>
+        <div class="command-item">
+            <span class="command-num">(11)</span> <code class="command-code">#md转图片</code>
+        </div>
+        <div class="command-item">
+            <span class="command-num">(12)</span> <code class="command-code">#群消息总结</code>
+        </div>
+    </div>
+    
+    <footer>
+        <p>命令以 # 开头！</p>
+    </footer>
+</body>
+</html>

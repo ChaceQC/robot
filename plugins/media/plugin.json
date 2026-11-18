@@ -1,0 +1,41 @@
+{
+  "name": "media",
+  "display_name": "媒体解析",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "description": "媒体功能：B 站解析、B 站搜索、抖音解析、合并转发。",
+  "dependencies": [
+    "requests",
+    {
+      "module": "bs4",
+      "package": "beautifulsoup4"
+    }
+  ],
+  "features": {
+    "bilibili_json": {
+      "display_name": "B 站 JSON 解析",
+      "description": "识别 QQ JSON 卡片中的 B 站链接并解析。",
+      "trigger": "B 站 JSON 卡片"
+    },
+    "bilibili_video": {
+      "display_name": "B 站链接解析",
+      "description": "使用 cookies.txt 按 8K、4K、1080P60、1080P 等顺序获取；最大 200 MB。",
+      "trigger": "B 站视频链接"
+    },
+    "douyin_video": {
+      "display_name": "抖音链接解析",
+      "description": "无需登录态解析抖音视频；超过 100 MB 按文件发送，最大 200 MB。",
+      "trigger": "抖音视频链接"
+    },
+    "bilibili_search": {
+      "display_name": "B 站搜索",
+      "description": "用户使用 #B站 关键词 搜索 B 站内容。",
+      "trigger": "#B站"
+    },
+    "forward_msg": {
+      "display_name": "合并转发",
+      "description": "管理员使用 *转发 发送合并转发消息。",
+      "trigger": "*转发"
+    }
+  }
+}

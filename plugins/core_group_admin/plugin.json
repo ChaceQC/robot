@@ -1,0 +1,90 @@
+{
+  "name": "core_group_admin",
+  "display_name": "Core 群管",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "description": "核心群管功能：禁言、解禁、踢人、进群时间、戳一戳、固定昵称、头衔设置、头衔违禁词、上下管。",
+  "dependencies": [],
+  "features": {
+    "ban_group_member": {
+      "display_name": "禁言群成员",
+      "description": "管理员使用 %禁言 @成员 [分钟] 禁言指定群成员。",
+      "trigger": "%禁言"
+    },
+    "unban_group_member": {
+      "display_name": "解除禁言",
+      "description": "管理员使用 %解禁 @成员 解除指定群成员禁言。",
+      "trigger": "%解禁"
+    },
+    "list_baned_group_member": {
+      "display_name": "查看禁言列表",
+      "description": "主人使用 %查看禁言列表 查看当前群禁言成员。",
+      "trigger": "%查看禁言列表"
+    },
+    "unban_all_group_member": {
+      "display_name": "解除全体禁言",
+      "description": "主人使用 %解除全部禁言 解除当前群全体禁言。",
+      "trigger": "%解除全部禁言"
+    },
+    "kick_group_member": {
+      "display_name": "踢出群成员",
+      "description": "管理员使用 %踢 @成员 将指定成员踢出群。",
+      "trigger": "%踢"
+    },
+    "join_time": {
+      "display_name": "查询进群时间",
+      "description": "用户使用 #查询进群时间 查询自己或指定成员的进群时间。",
+      "trigger": "#查询进群时间"
+    },
+    "poke": {
+      "display_name": "群戳一戳",
+      "description": "管理员使用 #戳他 @成员 触发群戳一戳。",
+      "trigger": "#戳他"
+    },
+    "locked_card": {
+      "display_name": "固定群昵称",
+      "description": "用户使用 #固定群昵称 添加昵称固定任务。",
+      "trigger": "#固定群昵称 "
+    },
+    "modify_locked_card": {
+      "display_name": "修改固定昵称",
+      "description": "用户使用 #修改固定昵称 修改已有固定昵称任务。",
+      "trigger": "#修改固定昵称 "
+    },
+    "baned_title_list": {
+      "display_name": "头衔违禁词列表",
+      "description": "用户使用 #头衔违禁词列表 查看头衔违禁词。",
+      "trigger": "#头衔违禁词列表"
+    },
+    "add_baned_title": {
+      "display_name": "添加头衔违禁词",
+      "description": "管理员使用 #添加头衔违禁词 添加禁止使用的群头衔词。",
+      "trigger": "#添加头衔违禁词 "
+    },
+    "delete_baned_title": {
+      "display_name": "删除头衔违禁词",
+      "description": "管理员使用 #删除头衔违禁词 删除群头衔违禁词。",
+      "trigger": "#删除头衔违禁词 "
+    },
+    "set_group_title": {
+      "display_name": "申请个人头衔",
+      "description": "用户使用 我要头衔 申请设置自己的群头衔。",
+      "trigger": "我要头衔"
+    },
+    "set_member_title": {
+      "display_name": "设置成员头衔",
+      "description": "管理员使用 置头衔 为指定成员设置群头衔。",
+      "trigger": "置头衔"
+    },
+    "set_group_admin": {
+      "display_name": "设置群管理员",
+      "description": "管理员使用 %上管 @成员 设置群管理员。",
+      "trigger": "%上管"
+    },
+    "unset_group_admin": {
+      "display_name": "取消群管理员",
+      "description": "管理员使用 %下管 @成员 取消群管理员。",
+      "trigger": "%下管"
+    }
+  }
+}

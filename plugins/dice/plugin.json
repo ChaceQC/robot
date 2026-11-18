@@ -1,0 +1,15 @@
+{
+  "name": "dice",
+  "display_name": "骰子",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "description": "骰子、随机数与掷骰表达式插件。",
+  "dependencies": [],
+  "features": {
+    "dice": {
+      "display_name": "骰子",
+      "description": "解析骰子表达式并返回随机点数。",
+      "trigger": "骰子表达式"
+    }
+  }
+}

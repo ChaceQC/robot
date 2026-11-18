@@ -1,0 +1,15 @@
+{
+  "name": "fortune",
+  "display_name": "每日运势",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "description": "每日运势与签文插件。",
+  "dependencies": [],
+  "features": {
+    "fortune": {
+      "display_name": "今日运势",
+      "description": "按用户和日期生成固定运势。",
+      "trigger": "#运势"
+    }
+  }
+}

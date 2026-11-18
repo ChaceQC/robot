@@ -1,0 +1,23 @@
+{
+  "name": "core_basic",
+  "display_name": "Core 基础功能",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "description": "核心基础命令：测试、用户菜单。",
+  "dependencies": [
+    "requests",
+    "selenium"
+  ],
+  "features": {
+    "test": {
+      "display_name": "测试命令",
+      "description": "管理员使用 #测试 验证机器人命令响应。",
+      "trigger": "#测试"
+    },
+    "user_menu": {
+      "display_name": "用户菜单",
+      "description": "用户使用 #用户菜单 查看面向普通用户的功能菜单。",
+      "trigger": "#用户菜单"
+    }
+  }
+}

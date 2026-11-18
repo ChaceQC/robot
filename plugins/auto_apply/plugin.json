@@ -1,0 +1,15 @@
+{
+  "name": "auto_apply",
+  "display_name": "入群审核",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "description": "入群申请审核功能。",
+  "dependencies": [],
+  "features": {
+    "auto_apply": {
+      "display_name": "入群申请审核",
+      "description": "按入群问题答案自动审核，错误多次临时拒绝。",
+      "trigger": "群请求事件"
+    }
+  }
+}

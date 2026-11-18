@@ -1,0 +1,34 @@
+{
+  "name": "ai_tools",
+  "display_name": "AI 工具",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "description": "AI/图片工具：群消息总结、Markdown 转图片、腾讯云/通义生图。",
+  "dependencies": [
+    "openai",
+    "dashscope",
+    "matplotlib",
+    "numpy",
+    {
+      "module": "PIL",
+      "package": "pillow"
+    }
+  ],
+  "features": {
+    "ai_summary": {
+      "display_name": "群消息总结",
+      "description": "用户使用 #群消息总结 对群聊消息进行 AI 总结。",
+      "trigger": "#群消息总结"
+    },
+    "markdown_image": {
+      "display_name": "Markdown 转图片",
+      "description": "用户使用 #md转图片 将 Markdown 内容渲染为图片。",
+      "trigger": "#md转图片"
+    },
+    "ty_image": {
+      "display_name": "通义生图",
+      "description": "用户使用 #ty 提示词 生成图片。",
+      "trigger": "#ty "
+    }
+  }
+}

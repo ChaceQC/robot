@@ -1,0 +1,15 @@
+{
+  "name": "profile_like",
+  "display_name": "回赞",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "description": "回赞功能：收到资料卡点赞后自动回赞。",
+  "dependencies": [],
+  "features": {
+    "profile_like": {
+      "display_name": "回赞",
+      "description": "收到资料卡点赞后自动回赞。",
+      "trigger": "资料卡点赞通知"
+    }
+  }
+}

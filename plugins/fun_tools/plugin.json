@@ -1,0 +1,62 @@
+{
+  "name": "fun_tools",
+  "display_name": "趣味工具",
+  "version": "1.0.0",
+  "entry": "main.py",
+  "description": "趣味功能：动漫一言、今天吃什么、疯狂星期四、随机图片、百科、头像、绕口令、逆天对话、壁纸。",
+  "dependencies": [
+    "requests"
+  ],
+  "features": {
+    "anime_quote": {
+      "display_name": "动漫一言",
+      "description": "用户使用 #动漫一言 获取随机动漫语句。",
+      "trigger": "#动漫一言"
+    },
+    "avatar": {
+      "display_name": "查看头像",
+      "description": "用户使用 #看头像 查看指定用户头像。",
+      "trigger": "#看头像"
+    },
+    "baike": {
+      "display_name": "百科查询",
+      "description": "用户使用 #百科 关键词 查询百科内容。",
+      "trigger": "#百科 "
+    },
+    "beauty": {
+      "display_name": "随机美女图片",
+      "description": "用户使用 #随机美女图片 获取随机图片。",
+      "trigger": "#随机美女图片"
+    },
+    "funny_conversation": {
+      "display_name": "逆天对话",
+      "description": "用户使用 #逆天对话 获取随机趣味对话。",
+      "trigger": "#逆天对话"
+    },
+    "kfc": {
+      "display_name": "疯狂星期四",
+      "description": "用户使用 #疯狂星期四 获取随机疯狂星期四文案。",
+      "trigger": "#疯狂星期四"
+    },
+    "random_anime_img": {
+      "display_name": "随机动漫图片",
+      "description": "用户使用 #随机动漫图片 获取随机动漫图片。",
+      "trigger": "#随机动漫图片"
+    },
+    "random_eat": {
+      "display_name": "今天吃什么",
+      "description": "用户使用 #今天吃什么 随机推荐食物。",
+      "trigger": "#今天吃什么"
+    },
+    "tongue_twister": {
+      "display_name": "绕口令",
+      "description": "用户使用 #绕口令 获取随机绕口令。",
+      "trigger": "#绕口令"
+    },
+    "wallpaper": {
+      "display_name": "壁纸",
+      "description": "用户使用 #壁纸 获取随机壁纸图片。",
+      "trigger": "#壁纸"
+    }
+  }
+}
