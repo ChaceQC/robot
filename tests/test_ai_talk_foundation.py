@@ -16,16 +16,20 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
+from robot_core.commands.models import CmdType
+from robot_core.commands.router import CommandRouter
 from robot_core.persistence.storage import SQLiteStorage
+from robot_core.plugins.domain.models import PluginSpec
+from robot_core.plugins.runtime.context import PluginContext
 from robot_core.security.permissions import Permission
 from robot_napcat.message import Message
 from robot_napcat.message_parts.builder import MessageBuilder
 from robot_napcat.reply_parts.planner import MessageSendPlanner
 from robot_napcat.reply_parts.sending import NapCatMessageSenderMixin
 from plugins.ai_talk.features.ai_talk import TalkController
-from plugins.ai_talk.features import session_commands
+from plugins.ai_talk.features import ai_talk, session_commands
 from plugins.ai_talk.messaging.images import ImageStore, validate_image
-from plugins.ai_talk.messaging.inputs import MessageSource, normalize_input, select_trigger
+from plugins.ai_talk.messaging.inputs import MessageSource, normalize_input, prepare_talk
 from plugins.ai_talk.messaging.sending import MessageSender, ReplyTarget
 from plugins.ai_talk.services import chat_client
 from plugins.ai_talk.sessions import state
@@ -109,15 +113,21 @@ class AiTalkFoundationTests(unittest.TestCase):
         self.storage = SQLiteStorage(self.root / "bot.db")
         self.reply = FakeReply()
         self.denied = set()
-        self.context = SimpleNamespace(
-            storage=self.storage, reply=self.reply, Permission=Permission,
-            bot=SimpleNamespace(
-                can_execute=lambda msg: msg.user_id not in self.denied,
-                has_permission=lambda permission, user: permission != Permission.owner or user == "1",
-            ),
+        bot = SimpleNamespace(
+            storage=self.storage, reply=self.reply, CmdType=CmdType, Permission=Permission,
+            can_execute=lambda msg: msg.user_id not in self.denied,
+            has_permission=lambda permission, user: permission != Permission.owner or user == "1",
         )
+        self.router = CommandRouter(bot)
+        bot.add_cmd = self.router.add
+        plugin_root = Path("plugins/ai_talk")
+        self.context = PluginContext(bot, PluginSpec("ai_talk", plugin_root, plugin_root / "main.py", {}, []))
         self.images = ImageStore(self.storage, self.reply, self.root / "images")
         self.controller = TalkController(self.context, image_store=self.images)
+        with patch.object(ai_talk, "TalkController", return_value=self.controller), patch.object(
+            chat_client, "warm_client", return_value=False,
+        ):
+            ai_talk.register(self.context)
         self.calls = []
         self.leases = []
         self.release_events = []
@@ -145,7 +155,11 @@ class AiTalkFoundationTests(unittest.TestCase):
         return completion(f"answer-{index}")
 
     def start(self, msg):
-        lease = self.controller.handle(msg)
+        matched = self.router.match(msg)
+        if not matched:
+            return None
+        self.assertEqual(len(matched), 1)
+        lease = matched[0].handler(msg)
         if lease:
             self.leases.append(lease)
         return lease
@@ -219,7 +233,7 @@ class AiTalkFoundationTests(unittest.TestCase):
         self.assertTrue(settings.prefix_enabled)
         self.assertFalse(self.controller.matches(message(parts=[mention(), text("hello")])))
         save_settings(self.storage, {"mention_enabled": True, "default_provider": "luna"})
-        self.assertEqual(self.controller._decision(message(parts=[mention(), text("hello")]))[0].provider, "luna")
+        self.assertEqual(self.controller._prepare(message(parts=[mention(), text("hello")])).decision.provider, "luna")
         for target in ("all", "901"):
             self.assertFalse(self.controller.matches(message(parts=[mention(target), text("hello")])))
         save_settings(self.storage, {"prefix_enabled": False, "mention_enabled": False}, group_id="10")
@@ -235,8 +249,19 @@ class AiTalkFoundationTests(unittest.TestCase):
         incoming = message(mid="combined", parts=[
             quoted("old-reply", [text("visible")]), mention(), text("#ds 正文"),
         ])
-        self.run_message(incoming)
-        self.assertIsNone(self.start(incoming))
+        with (
+            patch.object(ai_talk, "prepare_talk", wraps=prepare_talk) as prepare,
+            patch.object(ai_talk, "read_settings", wraps=read_settings) as settings,
+            patch.object(self.storage.repositories.ai_run, "find_reply", wraps=self.storage.repositories.ai_run.find_reply) as lookup,
+            patch.object(self.context.bot, "can_execute", wraps=self.context.bot.can_execute) as guard,
+        ):
+            lease = self.run_message(incoming)
+        prepare.assert_called_once()
+        settings.assert_called_once_with(self.storage, "10")
+        guard.assert_called_once_with(incoming)
+        lookup.assert_called_once()
+        self.assertEqual(self.storage.repositories.ai_run.get(lease.run_id)["provider"], "ds")
+        self.assertIsNone(self.start(message(mid="combined", parts=incoming.messages)))
         self.assertEqual(self.stream.call_count, 1)
         self.assertEqual(len(self.reply.sent), 1)
         self.assertEqual(state.snapshot("101")["cnt"], 1)
@@ -259,9 +284,14 @@ class AiTalkFoundationTests(unittest.TestCase):
         self.assertNotIn("A-only private history", repr(self.calls[0]))
         self.assertEqual(self.calls[0]["extra_body"]["user_id"], "202")
         own = message(mid="quote-own", parts=[quoted("old-reply"), text("继续")])
-        decision, _ = self.controller._decision(own)
-        self.assertEqual((decision.kind, decision.provider), ("reply_self", "luna"))
-        self.assertEqual(state.snapshot("101")["messages"][0]["content"], "A-only private history")
+        with patch.object(
+            self.storage.repositories.ai_run, "find_reply", wraps=self.storage.repositories.ai_run.find_reply,
+        ) as lookup:
+            lease = self.run_message(own)
+        lookup.assert_called_once()
+        record = self.storage.repositories.ai_run.get(lease.run_id)
+        self.assertEqual(record["provider"], "luna")
+        self.assertIn("A-only private history", repr(self.calls[-1]["input"]))
 
     def test_unindexed_replies_other_commands_and_deep_quotes_do_not_hijack(self):
         save_settings(self.storage, {"mention_enabled": True, "reply_enabled": True, "reply_others_enabled": True})
@@ -281,7 +311,12 @@ class AiTalkFoundationTests(unittest.TestCase):
         self.assertNotIn("deep private history", repr(self.calls[0]))
 
     def test_missing_reply_keeps_current_body_and_marks_missing(self):
-        self.run_message(message(parts=[quoted("missing"), text("#ds 当前问题")]))
+        save_settings(self.storage, {"mention_enabled": True, "reply_enabled": True})
+        with patch.object(
+            self.storage.repositories.ai_run, "find_reply", wraps=self.storage.repositories.ai_run.find_reply,
+        ) as lookup:
+            self.run_message(message(parts=[quoted("missing"), mention(), text("当前问题")]))
+        lookup.assert_called_once()
         content = repr(self.calls[0]["input"])
         self.assertIn("当前问题", content)
         self.assertIn("内容缺失", content)
@@ -294,6 +329,32 @@ class AiTalkFoundationTests(unittest.TestCase):
         self.assertIsNone(self.start(message("#ds denied", user="202", group="20")))
         self.assertEqual(self.stream.call_count, 0)
         self.assertEqual(self.storage._conn.execute("SELECT count(*) FROM ai_runs").fetchone()[0], 0)
+
+    def test_router_checks_owner_once_and_other_plugin_commands_stay_with_their_plugin(self):
+        save_settings(self.storage, {"mention_enabled": True, "reply_enabled": True})
+        owner_check = Mock(wraps=self.context.bot.has_permission)
+        with patch.object(self.context.bot, "has_permission", owner_check):
+            self.assertIsNone(self.start(message("#ds 添加群黑名单 20", mid="denied-admin")))
+            owner_check.assert_called_once_with(Permission.owner, "101")
+            self.assertEqual(self.reply.sent, [])
+            self.assertFalse(session_commands.is_group_blacklisted("ds", "20"))
+            owner_check.reset_mock()
+            self.assertIsNone(self.start(message("#ds 添加群黑名单 20", user="1", mid="owner-admin")))
+            owner_check.assert_called_once_with(Permission.owner, "1")
+        self.assertEqual(len(self.reply.sent), 1)
+        self.assertTrue(session_commands.is_group_blacklisted("ds", "20"))
+
+        received = []
+        self.router.add(CmdType.text, received.append, "#gpt", Permission.users, plugin="gpt_image")
+        incoming = message(parts=[mention(), quoted("prior"), text("#gpt hello")])
+        with (
+            patch.object(ai_talk, "prepare_talk", wraps=prepare_talk) as prepare,
+            patch.object(ai_talk, "read_settings", wraps=read_settings) as settings,
+        ):
+            self.assertIsNone(self.start(incoming))
+        prepare.assert_called_once()
+        settings.assert_not_called()
+        self.assertEqual(received, [incoming])
 
     def test_busy_user_has_no_partial_history_or_extra_charge(self):
         entered, release = self.gate()
@@ -533,9 +594,9 @@ class AiTalkFoundationTests(unittest.TestCase):
             with self.assertRaisesRegex(ImageInputError, "超时"):
                 validate_image(payload, TalkSettings())
         incoming = message(parts=[text("#ds 看图"), *[image_segment(payload)] * 5])
-        decision = select_trigger(incoming, TalkSettings(), self.storage.repositories.ai_run.find_reply)
+        prepared = prepare_talk(incoming, TalkSettings, self.storage.repositories.ai_run.find_reply)
         with self.assertRaisesRegex(ValueError, "最多"):
-            normalize_input(incoming, decision, TalkSettings(), self.storage.repositories.ai_run.find_reply)
+            normalize_input(incoming, prepared)
         with self.assertRaises(ImageInputError):
             read_image_bytes(self.reply, {"type": "image", "data": {"file": str(self.root / "private.png")}})
         self.reply.request.assert_not_called()

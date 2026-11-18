@@ -9,8 +9,7 @@ from robot_napcat.message import Message
 from plugins.ai_talk.features import session_commands as commands
 from plugins.ai_talk.messaging.images import ImageStore
 from plugins.ai_talk.messaging.inputs import (
-    BLACKLIST_COMMANDS, InputError, MessageSource,
-    TriggerDecision, message_text, normalize_input, select_trigger,
+    BLACKLIST_COMMANDS, InputError, PreparedTalk, normalize_input, prepare_talk,
 )
 from plugins.ai_talk.messaging.sending import MessageSender, ReplyTarget
 from plugins.ai_talk.services import chat_client
@@ -19,6 +18,9 @@ from plugins.ai_talk.sessions import state
 from plugins.ai_talk.settings.config import MAX_AI_TALK
 from plugins.ai_talk.settings.runtime import TalkSettings, read_settings
 from plugins.gpt_image.services.generation import GenerationError, GenerationService
+
+
+_UNPREPARED = object()
 
 
 class TalkController:
@@ -30,28 +32,26 @@ class TalkController:
         self.images = image_store or ImageStore(context.storage, context.reply)
         state.initialize_state(context.storage)
 
-    def _decision(self, msg: Message) -> tuple[TriggerDecision | None, TalkSettings | None]:
-        if not msg.is_message or not msg.user_id:
-            return None, None
-        text = message_text(msg).lstrip().lower()
-        if not text.startswith(("#ds", "#luna")) and not any(
-            isinstance(part, dict) and part.get("type") in {"at", "reply"}
-            for part in msg.messages
-        ):
-            return None, None
-        settings = read_settings(self.storage, msg.group_id if msg.is_group else None)
-        return select_trigger(msg, settings, self.runs.find_reply), settings
+    def _prepare(self, msg: Message) -> PreparedTalk | None:
+        prepared = getattr(msg, "_ai_talk_prepared", _UNPREPARED)
+        if prepared is _UNPREPARED:
+            prepared = prepare_talk(
+                msg, lambda: read_settings(self.storage, msg.group_id if msg.is_group else None),
+                self.runs.find_reply,
+            )
+            setattr(msg, "_ai_talk_prepared", prepared)
+        return prepared
 
     def matches(self, msg: Message) -> bool:
-        decision, _ = self._decision(msg)
-        return decision is not None and decision.control not in BLACKLIST_COMMANDS
+        prepared = self._prepare(msg)
+        return prepared is not None and prepared.decision.control not in BLACKLIST_COMMANDS
 
     def matches_admin(self, msg: Message) -> bool:
-        decision, _ = self._decision(msg)
-        return decision is not None and decision.control in BLACKLIST_COMMANDS
+        prepared = self._prepare(msg)
+        return prepared is not None and prepared.decision.control in BLACKLIST_COMMANDS
 
-    def _owner(self, msg: Message) -> bool:
-        return self.context.bot.has_permission(self.context.Permission.owner, msg.user_id)
+    def _owner(self, user_id: str) -> bool:
+        return self.context.bot.has_permission(self.context.Permission.owner, user_id)
 
     def _notice(self, target: ReplyTarget, text: str, lease: state.SessionLease | None = None) -> None:
         if lease is not None and not state.is_current(lease):
@@ -62,35 +62,38 @@ class TalkController:
             logger.logger.warning("AI 提示发送失败 error_type=%s", type(exc).__name__)
 
     def handle(self, msg: Message) -> state.SessionLease | None:
-        decision, settings = self._decision(msg)
-        if decision is None or settings is None:
+        return self._handle(msg, authorized_owner=False)
+
+    def handle_admin(self, msg: Message) -> None:
+        # 此回调只注册在 Permission.owner 路由下。
+        self._handle(msg, authorized_owner=True)
+
+    def _handle(self, msg: Message, *, authorized_owner: bool) -> state.SessionLease | None:
+        prepared = self._prepare(msg)
+        if prepared is None:
             return None
-        if not self.context.bot.can_execute(msg) or not self.context.bot.has_permission(
-            self.context.Permission.users, msg.user_id,
-        ):
-            return None
-        if decision.control in BLACKLIST_COMMANDS and not self._owner(msg):
+        decision, settings, source = prepared.decision, prepared.settings, prepared.source
+        if (decision.control in BLACKLIST_COMMANDS) != authorized_owner:
             return None
         if not decision.control and msg.is_group and commands.is_group_blacklisted(decision.provider, msg.group_id):
             return None
 
-        source = MessageSource.from_message(msg)
         target = ReplyTarget.from_message(msg)
         run_id = uuid4().hex
         if not self.runs.create(
-            run_id, source.event_key, str(msg.user_id), decision.provider,
+            run_id, source.event_key, target.user_id, decision.provider,
             source.record(), settings.record_retention_days * 86400,
         ):
             return None
         if decision.control:
-            self._control(msg, target, decision, run_id)
+            self._control(target, prepared, run_id, owner=authorized_owner)
             return None
 
         lease: state.SessionLease | None = None
         reserved = False
         try:
-            value = normalize_input(msg, decision, settings, self.runs.find_reply)
-            lease, refusal = state.begin(str(msg.user_id), run_id, limit=MAX_AI_TALK, exempt=self._owner(msg))
+            value = normalize_input(msg, prepared)
+            lease, refusal = state.begin(target.user_id, run_id, limit=MAX_AI_TALK, exempt=self._owner(target.user_id))
             if lease is None:
                 self.runs.update(run_id, status="failed", send_status="skipped", error_code=refusal)
                 text = "你的上一轮对话还在进行，可使用 #ds 停止 或 #luna 停止。" if refusal == "busy" else (
@@ -121,26 +124,27 @@ class TalkController:
             logger.logger.warning("AI 对话启动失败 error_type=%s", type(exc).__name__)
             return None
 
-    def _control(self, msg: Message, target: ReplyTarget, decision: TriggerDecision, run_id: str) -> None:
+    def _control(self, target: ReplyTarget, prepared: PreparedTalk, run_id: str, *, owner: bool) -> None:
         try:
+            decision = prepared.decision
             name = decision.control
             if name in BLACKLIST_COMMANDS:
                 commands.manage_group_blacklist(
-                    target, decision.provider, decision.command_text, self.sender, owner=self._owner(msg),
+                    target, decision.provider, decision.command_text, self.sender, owner=owner,
                 )
             elif name == "清空对话记录":
-                commands.clear_all_record(target, decision.command_text, self.sender, owner=self._owner(msg))
+                commands.clear_all_record(target, decision.command_text, self.sender, owner=self._owner(target.user_id))
             elif name == "重置对话次数":
-                commands.reset_times(target, decision.command_text, self.sender, owner=self._owner(msg))
+                commands.reset_times(target, decision.command_text, self.sender, owner=self._owner(target.user_id))
             elif len(decision.command_text.split()) != 1:
                 self.sender.send_text(target, "该命令不接受目标 QQ 号或其他参数。", at_sender=target.is_group)
             elif name == "查看剩余轮次":
-                commands.show_remained_times(target, self.sender, owner=self._owner(msg))
+                commands.show_remained_times(target, self.sender, owner=self._owner(target.user_id))
             elif name == "查看历史对话":
                 commands.show_history(target, self.sender)
             elif name == "重发图片":
                 threading.Thread(
-                    target=self._resend_images, args=(target, run_id),
+                    target=self._resend_images, args=(target, run_id, prepared.settings),
                     name=f"ai-image-resend-{run_id[:8]}", daemon=True,
                 ).start()
                 return
@@ -155,14 +159,14 @@ class TalkController:
             self.runs.update(run_id, status="failed", send_status="failed", error_code=type(exc).__name__)
             logger.logger.warning("AI 管理命令失败 error_type=%s", type(exc).__name__)
 
-    def _resend_images(self, target: ReplyTarget, run_id: str) -> None:
+    def _resend_images(self, target: ReplyTarget, run_id: str, settings: TalkSettings) -> None:
         try:
             service = GenerationService(self.storage, self.images)
             operation_ids = service.prepare_resend(target.user_id, run_id)
             service.deliver(
                 operation_ids=operation_ids, user_id=target.user_id, run_id=run_id,
                 target=target, sender=self.sender, text="重发已保存的图片，本次不再扣生图次数。",
-                settings=read_settings(self.storage), explicit=True,
+                settings=settings, explicit=True,
             )
         except Exception as exc:
             record = self.runs.get(run_id)
@@ -187,6 +191,6 @@ def register(context: Any) -> None:
         description="按 QQ 号接续对话，支持前缀、@、引用、图片输入和会话控制。",
     )
     context.command(
-        context.CmdType.message, controller.handle, controller.matches_admin, context.Permission.owner,
+        context.CmdType.message, controller.handle_admin, controller.matches_admin, context.Permission.owner,
         feature="ai_talk", display_name="AI 群黑名单", description="管理 DS / Luna 群黑名单。",
     )

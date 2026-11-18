@@ -15,7 +15,7 @@ from unittest.mock import Mock, patch
 
 import requests
 
-from plugins.ai_talk.messaging.inputs import MessageSource, select_trigger
+from plugins.ai_talk.messaging.inputs import MessageSource, prepare_talk
 from plugins.ai_talk.messaging.sending import DeliveryError, ReplyTarget
 from plugins.ai_talk.services import executor
 from plugins.ai_talk.services.tool_registry import TOOL_SPECS, ToolFailure, ToolRegistry
@@ -226,7 +226,10 @@ class ImageGenerationTests(unittest.TestCase):
             fixtures.quoted(record["reply_ids"][0]), fixtures.text("#gpt 增加白色背景"),
         ]))
         self.assertEqual(self.upstream_calls[-1]["inputs"], [self.output])
-        self.assertIsNone(select_trigger(fixtures.message(parts=[fixtures.quoted(reply_id)]), replace(TalkSettings(), reply_enabled=True), self.storage.repositories.ai_run.find_reply))
+        self.assertIsNone(prepare_talk(
+            fixtures.message(parts=[fixtures.quoted(reply_id)]), lambda: TalkSettings(reply_enabled=True),
+            self.storage.repositories.ai_run.find_reply,
+        ))
 
     def test_shared_user_lock_global_capacity_quota_and_resend_across_entries(self):
         save_settings(self.storage, {"image_generation_enabled": True, "image_input_providers": ["ds"], "max_active_image_generations": 1})
@@ -312,7 +315,7 @@ class ImageGenerationTests(unittest.TestCase):
         self.assertEqual(self.upstream.call_count, 1)
         self.assertEqual(self.storage.get_counter("gpt_image", "101"), 1)
         before = self.stream.call_count
-        self.controller.handle(fixtures.message("#luna 重发图片", mid="ai-resend", group="20"))
+        self.start(fixtures.message("#luna 重发图片", mid="ai-resend", group="20"))
         self.wait_for(lambda: self.reply.sent[-1][1] == "20" and any(part[0] == "image" for part in self.reply.sent[-1][2] if isinstance(part, tuple)))
         self.assertEqual(self.stream.call_count, before)
         self.assertEqual(state.snapshot("101")["cnt"], 0)
@@ -347,7 +350,7 @@ class ImageGenerationTests(unittest.TestCase):
         self.responses(fixtures.completion(None, [call("generate_image", image_arguments())]))
         old = self.start(fixtures.message("#ds 画一只蓝色小鸟", mid="cancelled-image"))
         self.assertTrue(entered.wait(5))
-        self.controller.handle(fixtures.message("#ds 清空对话记录", mid="clear-image"))
+        self.start(fixtures.message("#ds 清空对话记录", mid="clear-image"))
         self.assertTrue(old.finished.wait(5))
         self.responses(fixtures.completion("new-answer"))
         self.run_message(fixtures.message("#ds new-question", mid="new-question"))

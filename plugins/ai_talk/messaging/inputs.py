@@ -6,6 +6,7 @@ import json
 import re
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
+from functools import cache
 from typing import Any, Callable
 
 from robot_napcat.message_parts.reply_resolution import RESOLVED_REPLY_MESSAGE_KEY
@@ -30,14 +31,6 @@ def _data(segment: Any) -> dict[str, Any]:
         return {}
     data = segment.get("data")
     return data if isinstance(data, dict) else {}
-
-
-def message_text(msg: Any) -> str:
-    return "".join(
-        str(_data(segment).get("text", ""))
-        for segment in msg.messages
-        if isinstance(segment, dict) and segment.get("type") == "text"
-    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,48 +92,82 @@ class TriggerDecision:
 ReplyLookup = Callable[[dict[str, Any], str], dict[str, Any] | None]
 
 
-def select_trigger(msg: Any, settings: TalkSettings, lookup_reply: ReplyLookup) -> TriggerDecision | None:
+@dataclass(frozen=True, slots=True)
+class PreparedTalk:
+    decision: TriggerDecision
+    settings: TalkSettings
+    source: MessageSource
+    text: str
+    find_reply: Callable[[str], dict[str, Any] | None]
+
+
+def prepare_talk(
+    msg: Any, load_settings: Callable[[], TalkSettings], lookup_reply: ReplyLookup,
+) -> PreparedTalk | None:
     if not msg.is_message or not msg.user_id:
         return None
-    text = message_text(msg)
+    text_parts = []
+    reply_ids = []
+    mentions_self = False
+    for segment in msg.messages:
+        if not isinstance(segment, dict):
+            continue
+        kind = segment.get("type")
+        if kind == "text":
+            text_parts.append(str(_data(segment).get("text", "")))
+        elif kind == "at":
+            mentions_self = mentions_self or str(_data(segment).get("qq")) == str(msg.self_id)
+        elif kind == "reply":
+            message_id = str(_data(segment).get("id") or "")
+            if message_id:
+                reply_ids.append(message_id)
+    text = "".join(text_parts)
     match = _PREFIX.match(text)
-    body = text[match.end():].strip() if match else text.strip()
+    # 显式前缀优先；其他插件命令和机器人自己的自动发言不走泛化入口。
+    if not match and (
+        not (mentions_self or reply_ids) or not getattr(msg, "is_recv", True)
+        or any(part.lstrip().startswith("#") for part in text_parts)
+    ):
+        return None
+
+    settings = load_settings()
+    prefix_chars = match.end() if match else 0
+    body = text[prefix_chars:].strip()
     command = body.split(maxsplit=1)[0] if body else ""
     control = command if command in CONTROL_COMMANDS else ""
+    can_mention = mentions_self and settings.mention_enabled
+    can_reply = bool(reply_ids) and settings.reply_enabled
     if match:
-        provider = match.group(1).lower()
-        if control or settings.prefix_enabled:
-            return TriggerDecision(provider, "prefix", match.end(), control, body)
+        if not (control or settings.prefix_enabled):
+            return None
+    elif not (can_mention or can_reply):
         return None
-    # 显式其他插件命令和机器人自己的自动发言不走泛化入口。
-    if any(
-        isinstance(segment, dict) and segment.get("type") == "text"
-        and str(_data(segment).get("text", "")).lstrip().startswith("#")
-        for segment in msg.messages
-    ) or not getattr(msg, "is_recv", True):
-        return None
+
     source = MessageSource.from_message(msg)
-    replies = []
-    if settings.reply_enabled:
-        for segment in msg.messages:
-            if isinstance(segment, dict) and segment.get("type") == "reply":
-                message_id = str(_data(segment).get("id") or "")
-                if message_id:
-                    record = lookup_reply(source.record(), message_id)
-                    if record and record["provider"] in {"ds", "luna"}:
-                        replies.append(record)
+    source_record = source.record()
+
+    @cache
+    def find_reply(message_id: str) -> dict[str, Any] | None:
+        return lookup_reply(source_record, message_id)
+
+    if match:
+        decision = TriggerDecision(match.group(1).lower(), "prefix", prefix_chars, control, body)
+    else:
+        replies = [
+            record for message_id in reply_ids
+            if (record := find_reply(message_id)) and record["provider"] in {"ds", "luna"}
+        ] if can_reply else []
         own = next((record for record in replies if record["user_id"] == str(msg.user_id)), None)
         if own:
-            return TriggerDecision(own["provider"], "reply_self", control=control, command_text=body)
-        if replies and settings.reply_others_enabled:
-            return TriggerDecision(settings.default_provider, "reply_other", control=control, command_text=body)
-    if settings.mention_enabled and any(
-        isinstance(segment, dict) and segment.get("type") == "at"
-        and str(_data(segment).get("qq")) == str(msg.self_id)
-        for segment in msg.messages
-    ):
-        return TriggerDecision(settings.default_provider, "mention", control=control, command_text=body)
-    return None
+            provider, kind = own["provider"], "reply_self"
+        elif replies and settings.reply_others_enabled:
+            provider, kind = settings.default_provider, "reply_other"
+        elif can_mention:
+            provider, kind = settings.default_provider, "mention"
+        else:
+            return None
+        decision = TriggerDecision(provider, kind, control=control, command_text=body)
+    return PreparedTalk(decision, settings, source, text, find_reply)
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,11 +202,9 @@ class ConversationInput:
     warnings: tuple[str, ...]
 
 
-def normalize_input(
-    msg: Any, decision: TriggerDecision, settings: TalkSettings, lookup_reply: ReplyLookup,
-) -> ConversationInput:
-    source = MessageSource.from_message(msg)
-    body = message_text(msg)[decision.prefix_chars:]
+def normalize_input(msg: Any, prepared: PreparedTalk) -> ConversationInput:
+    decision, settings, source = prepared.decision, prepared.settings, prepared.source
+    body = prepared.text[decision.prefix_chars:]
     if len(body) > settings.max_text_chars or len(msg.messages) > settings.max_parts:
         raise InputError("本轮消息过长，请拆分后提问。")
     parts: list[InputPart] = []
@@ -216,7 +241,7 @@ def normalize_input(
                 raise InputError(f"本轮最多引用 {settings.max_quotes} 条消息。")
             message_id = str(data.get("id") or "")
             event = data.get(RESOLVED_REPLY_MESSAGE_KEY)
-            indexed = lookup_reply(source.record(), message_id) if message_id else None
+            indexed = prepared.find_reply(message_id) if message_id else None
             sender_id = "unknown"
             visible: list[Any] = []
             if isinstance(event, dict):

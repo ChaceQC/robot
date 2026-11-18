@@ -128,11 +128,13 @@ class SessionCommandTests(unittest.TestCase):
             self.controller = TalkController(context)
 
     def handle(self, command, *, user="101", group=None):
-        self.controller.handle(SimpleNamespace(
+        msg = SimpleNamespace(
             is_message=True, user_id=user, self_id="900", is_group=group is not None, group_id=group,
             message_id="incoming", time=1700000000,
             messages=[{"type": "text", "data": {"text": f"#ds {command}"}}],
-        ))
+        )
+        self.assertTrue(self.controller.matches(msg))
+        self.controller.handle(msg)
 
     def test_history_group_only_prompts_and_private_sends_requester_history(self):
         history = {"messages": [{"role": "user", "content": "自己的历史"}]}

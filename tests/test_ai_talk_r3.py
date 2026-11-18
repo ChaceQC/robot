@@ -155,7 +155,9 @@ class ExecutorTests(unittest.TestCase):
         self.stream.side_effect = lambda *args, **kwargs: (entered.set(), release.wait(5), fixtures.completion())[-1]
         first = self.start(fixtures.message("#ds hold", mid="hold"))
         self.assertTrue(entered.wait(2))
-        self.assertIsNone(other.handle(fixtures.message("#ds overflow", user="202", mid="overflow")))
+        overflow = fixtures.message("#ds overflow", user="202", mid="overflow")
+        self.assertTrue(other.matches(overflow))
+        self.assertIsNone(other.handle(overflow))
         self.assertEqual(state.snapshot("202")["cnt"], 0)
         release.set()
         self.assertTrue(first.finished.wait(2))
