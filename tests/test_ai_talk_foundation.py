@@ -375,7 +375,8 @@ class AiTalkFoundationTests(unittest.TestCase):
                 {"type": "text", "text": "新正文"}, {"type": "image_ref", "image_id": "private-id", "index": 1},
             ]},
         ]}
-        session_commands.show_history(ReplyTarget.from_message(message()), self.controller.sender)
+        session_commands.show_history(ReplyTarget.from_message(message(group=None)), self.controller.sender)
+        self.assertEqual(self.reply.sent[-1][:2], ("private", "101"))
         output = repr(self.reply.sent)
         for value in ("旧正文", "旧回答", "新正文", "[图片 1]"):
             self.assertIn(value, output)
@@ -445,13 +446,57 @@ class AiTalkFoundationTests(unittest.TestCase):
         blocks2 = [part for item in self.calls[1]["input"] if isinstance(item.get("content"), list) for part in item["content"]]
         self.assertEqual([part["image_url"] for part in blocks2 if part["type"] == "input_image"], urls)
 
-    def test_unconfigured_image_provider_preserves_history_without_downloading_or_calling(self):
+    def test_text_followups_keep_paired_history_without_available_images(self):
+        settings = TalkSettings(image_input_providers=("ds",))
+        save_settings(self.storage, {"image_input_providers": ["ds"]})
+        run_id, source = self.image_run(mid="old-photo")
+        image_id = self.images.capture("101", image_segment(image_bytes()), source, run_id, settings, lambda: None)
+        self.storage.repositories.ai_image.expire(image_id)
+        self.reply.get_msg.return_value = None
+        history = state.default_user_state()
+        history["messages"].extend([
+            {"role": "user", "content": [
+                {"type": "text", "text": "旧图片说明"}, {"type": "image_ref", "image_id": image_id},
+            ]},
+            {"role": "assistant", "tool_calls": [
+                {"id": "old-call", "function": {"name": "now_time", "arguments": "{}"}},
+            ]},
+            {"role": "tool", "tool_call_id": "old-call", "content": "旧工具结果"},
+            {"role": "assistant", "content": "旧回答"},
+        ])
+        state.ai_message["101"] = history
+        before = copy.deepcopy(history["messages"])
+
+        self.run_message(message("#luna 继续讨论", group=None, mid="text-only"))
+        self.reply.get_msg.assert_not_called()
+        self.run_message(message("#ds 继续讨论", mid="expired-photo"))
+        self.reply.get_msg.assert_called_once_with("old-photo")
+
+        self.assertEqual(len(self.calls), 2)
+        for request, reason in zip(self.calls, ("当前入口未启用看图", "无法读取图片内容")):
+            items = request["input"]
+            self.assertEqual(items[1]["content"], [
+                {"type": "input_text", "text": "旧图片说明"},
+                {"type": "input_text", "text": f"[历史图片不可用：{reason}。]"},
+            ])
+            self.assertEqual(items[2:4], [
+                {"type": "function_call", "call_id": "old-call", "name": "now_time", "arguments": "{}"},
+                {"type": "function_call_output", "call_id": "old-call", "output": "旧工具结果"},
+            ])
+            self.assertEqual(items[4], {"role": "assistant", "content": "旧回答"})
+        self.assertEqual(state.snapshot("101")["messages"][:len(before)], before)
+        self.assertEqual(state.snapshot("101")["cnt"], 2)
+
+    def test_current_attached_or_quoted_image_still_requires_image_capability(self):
         state.ai_message["101"] = {**state.default_user_state(), "cnt": 4, "messages": [
             {"role": "user", "content": "old"}, {"role": "assistant", "content": "kept"},
         ]}
         before = copy.deepcopy(state.ai_message["101"]["messages"])
+        photo = image_segment(image_bytes())
         with patch.object(self.images, "capture", wraps=self.images.capture) as capture:
-            self.run_message(message(parts=[text("#ds 看图"), image_segment(image_bytes())]))
+            for mid, part in (("attached", photo), ("quoted", quoted("public-photo", [photo]))):
+                self.run_message(message(mid=mid, parts=[text("#ds 看图"), part]))
+                self.assertIn("请由管理员配置支持图文的入口", repr(self.reply.sent[-1]))
             capture.assert_not_called()
         self.assertEqual(self.stream.call_count, 0)
         self.assertEqual(state.snapshot("101")["messages"], before)

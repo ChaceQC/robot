@@ -3,11 +3,10 @@ from __future__ import annotations
 import copy
 import os
 import threading
-from typing import Any, Callable
+from typing import Any
 
 from openai import OpenAI
 
-from plugins.gpt_image.services.image_inputs import ImageInputError
 from plugins.ai_talk.services.context import migrate_system_messages
 from plugins.ai_talk.services.responses_stream import (
     CompletionCancelled, CompletionError, StreamCompletion, stream_completion,
@@ -19,10 +18,6 @@ from plugins.ai_talk.settings.providers import ProviderProfile, provider_profile
 _clients: dict[str, OpenAI] = {}
 _client_settings: dict[str, tuple[str, str, float]] = {}
 _client_lock = threading.Lock()
-
-
-class ImageCapabilityError(ValueError):
-    pass
 
 
 def _provider_settings(profile: ProviderProfile) -> tuple[str, str]:
@@ -70,9 +65,6 @@ def build_completion_request(
     user_id: str,
     provider: str = "ds",
     *,
-    image_loader: Callable[[str], dict[str, Any]] | None = None,
-    image_input_enabled: bool = False,
-    max_images: int = 16,
     profile: ProviderProfile | None = None,
 ) -> dict[str, Any]:
     profile = profile or provider_profile(provider)
@@ -80,10 +72,7 @@ def build_completion_request(
         raise ValueError("AI 服务商与请求档案不一致")
     request = {
         "model": profile.model,
-        "input": prepare_response_input(
-            messages, image_loader=image_loader,
-            image_input_enabled=image_input_enabled, max_images=max_images,
-        ),
+        "input": prepare_response_input(messages),
         "tools": prepare_response_tools(TOOLS_CONFIG),
         "tool_choice": "auto",
     }
@@ -114,15 +103,10 @@ def prepare_request_messages(
 
 def prepare_response_input(
     messages: list[dict[str, Any]],
-    *,
-    image_loader: Callable[[str], dict[str, Any]] | None = None,
-    image_input_enabled: bool = False,
-    max_images: int = 16,
 ) -> list[dict[str, Any]]:
-    """将数据库中的 Chat Completions 消息转换为 Responses input items。"""
+    """将已准备的聊天消息转换为 Responses input items。"""
 
     response_input: list[dict[str, Any]] = []
-    image_count = 0
     for message in prepare_request_messages(messages):
         role = message.get("role")
         if role in {"system", "user", "assistant"}:
@@ -132,35 +116,13 @@ def prepare_response_input(
                 if isinstance(content, list):
                     converted = []
                     for part in content:
-                        if not isinstance(part, dict):
-                            raise ValueError("历史消息内容块无效")
                         kind = part.get("type")
                         if kind in {"text", "input_text", "output_text"}:
                             converted.append({"type": "input_text", "text": str(part.get("text") or "")})
-                            continue
-                        if kind not in {"image_ref", "input_image", "image_url"}:
-                            raise ValueError("历史消息包含不支持的内容块")
-                        if not image_input_enabled:
-                            raise ImageCapabilityError("当前入口尚未配置原生图像输入能力。")
-                        image_count += 1
-                        if image_count > max_images:
-                            raise ImageInputError(f"本轮及历史中的图片合计超过 {max_images} 张输入上限，请调整上限或重新整理会话。")
-                        if kind == "image_ref":
-                            if image_loader is None or not part.get("image_id"):
-                                raise ImageInputError("图片引用无法读取，请重新提供图片。")
-                            image_part = image_loader(str(part["image_id"]))
+                        elif kind == "input_image":
+                            converted.append(part)
                         else:
-                            image_url = part.get("image_url")
-                            if isinstance(image_url, dict):
-                                image_url = image_url.get("url")
-                            image_part = {
-                                "type": "input_image", "image_url": image_url,
-                                "detail": part.get("detail", "auto"),
-                            }
-                        url = image_part.get("image_url")
-                        if not isinstance(url, str) or not url.startswith(("data:image/", "https://", "http://")):
-                            raise ImageInputError("图片尚未转换为可读取的图像内容。")
-                        converted.append(image_part)
+                            raise ValueError("历史消息包含不支持的内容块")
                     content = converted
                 response_input.append({"role": role, "content": content})
             for tool_call in tool_calls:

@@ -129,24 +129,28 @@ class PromptAndContextTests(unittest.TestCase):
         ]
         before = copy.deepcopy(history)
         settings = TalkSettings(context_image_tokens=512)
-        selected = select_context(history, settings)
+        loader = Mock(return_value={"type": "input_image", "image_url": "data:image/png;base64,AA==", "detail": "auto"})
+        selected = select_context(
+            history, settings, history_message_count=6, image_loader=loader, image_input_enabled=True,
+        )
         self.assertFalse(selected.compacted)
         self.assertEqual(selected.omitted_turns, 0)
         self.assertGreater(selected.estimated_input_tokens, 32000)
         self.assertIn(history[0], selected.messages)
-        self.assertIn("own-photo", repr(selected.messages))
+        self.assertEqual(selected.image_count, 1)
         self.assertIn("time result", repr(selected.messages))
         self.assertEqual(history, before)
-        loader = Mock(return_value={"type": "input_image", "image_url": "data:image/png;base64,AA==", "detail": "auto"})
-        first = chat_client.build_completion_request(selected.messages, "101", image_loader=loader, image_input_enabled=True)
+        first = chat_client.build_completion_request(selected.messages, "101")
         self.assertEqual([item["type"] for item in first["input"] if "call_id" in item], ["function_call", "function_call_output"])
         history.extend([
             {"role": "assistant", "content": "done", CONTEXT_WINDOW_KEY: 2},
             {"role": "user", "content": "再问一次"},
         ])
-        next_selection = select_context(history, settings)
+        next_selection = select_context(
+            history, settings, history_message_count=len(history) - 1, image_loader=loader, image_input_enabled=True,
+        )
         self.assertFalse(next_selection.compacted)
-        second = chat_client.build_completion_request(next_selection.messages, "101", image_loader=loader, image_input_enabled=True)
+        second = chat_client.build_completion_request(next_selection.messages, "101")
         self.assertEqual(second["input"][:len(first["input"])], first["input"])
         self.assertEqual(loader.call_args.args, ("own-photo",))
 
@@ -157,12 +161,15 @@ class PromptAndContextTests(unittest.TestCase):
             {"role": "user", "content": "other"}, {"role": "assistant", "content": "reply", CONTEXT_WINDOW_KEY: 1},
             {"role": "user", "content": "刚才的图呢"},
         ]
-        selected = select_context(history, TalkSettings())
-        self.assertIn("old-photo", repr(selected.messages))
-        with self.assertRaises(chat_client.ImageCapabilityError):
-            chat_client.build_completion_request(selected.messages, "101")
+        loader = Mock(return_value={"type": "input_image", "image_url": "data:image/png;base64,AA=="})
+        selected = select_context(
+            history, TalkSettings(), history_message_count=len(history) - 1,
+            image_loader=loader, image_input_enabled=True,
+        )
+        loader.assert_called_once_with("old-photo")
+        self.assertEqual(selected.image_count, 1)
 
-    def test_image_budget_removes_whole_old_turns_and_current_overflow_is_explicit(self):
+    def test_image_budget_keeps_old_text_and_current_overflow_is_explicit(self):
         history = [{"role": "user", "content": "old text must remain"}, {"role": "assistant", "content": "text answer"}]
         for index in range(3):
             history.extend([
@@ -170,15 +177,21 @@ class PromptAndContextTests(unittest.TestCase):
                 {"role": "assistant", "content": f"answer-{index}"},
             ])
         history.append({"role": "user", "content": "follow up"})
-        selected = select_context(history, TalkSettings(max_images=1))
+        loader = Mock(return_value={"type": "input_image", "image_url": "data:image/png;base64,AA=="})
+        selected = select_context(
+            history, TalkSettings(max_images=1), history_message_count=len(history) - 1,
+            image_loader=loader, image_input_enabled=True,
+        )
         self.assertEqual(selected.image_count, 1)
-        self.assertIn("image-2", repr(selected.messages))
-        self.assertNotIn("answer-0", repr(selected.messages))
+        loader.assert_called_once_with("image-2")
+        self.assertEqual(selected.omitted_turns, 0)
+        self.assertIn("answer-0", repr(selected.messages))
+        self.assertIn("历史图片不可用：超过本次图片数量上限", repr(selected.messages))
         self.assertIn("old text must remain", repr(selected.messages))
         with self.assertRaisesRegex(ContextImageLimitError, "图片数量为 2 张，超过上限 1 张"):
             select_context([{"role": "user", "content": [
                 {"type": "image_ref", "image_id": "one"}, {"type": "image_ref", "image_id": "two"},
-            ]}], TalkSettings(max_images=1))
+            ]}], TalkSettings(max_images=1), image_input_enabled=True)
 
     def test_large_current_turn_is_not_rejected_by_token_estimates(self):
         history = [{"role": "user", "content": "长" * 60000}]

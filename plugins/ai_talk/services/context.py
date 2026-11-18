@@ -3,10 +3,11 @@ from __future__ import annotations
 import copy
 import json
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 from plugins.ai_talk.settings.config import SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION, TOOLS_CONFIG
 from plugins.ai_talk.settings.runtime import TalkSettings
+from plugins.gpt_image.services.image_inputs import ImageInputError
 
 
 # 旧历史可能包含此标记；不再根据旧 token 窗口裁剪请求。
@@ -15,6 +16,10 @@ IMAGE_TYPES = {"image_ref", "input_image", "image_url"}
 
 
 class ContextImageLimitError(ValueError):
+    pass
+
+
+class ImageCapabilityError(ValueError):
     pass
 
 
@@ -35,16 +40,12 @@ def _text_tokens(text: str) -> int:
     return (len(text.encode("utf-8")) + 2) // 3
 
 
-def _message_cost(message: dict[str, Any], image_tokens: int) -> tuple[int, int]:
+def _message_cost(message: dict[str, Any], image_tokens: int) -> int:
     content = message.get("content")
-    images = 0
     tokens = 8
     if isinstance(content, list):
         for part in content:
-            if not isinstance(part, dict):
-                raise ValueError("历史消息内容块无效")
-            if part.get("type") in IMAGE_TYPES:
-                images += 1
+            if part.get("type") == "input_image":
                 tokens += image_tokens
             else:
                 tokens += _text_tokens(str(part.get("text") or ""))
@@ -52,7 +53,7 @@ def _message_cost(message: dict[str, Any], image_tokens: int) -> tuple[int, int]
         tokens += _text_tokens(str(content or ""))
     if message.get("tool_calls"):
         tokens += _text_tokens(json.dumps(message["tool_calls"], ensure_ascii=False, separators=(",", ":")))
-    return tokens, images
+    return tokens
 
 
 def _validate_pairs(messages: list[dict[str, Any]]) -> None:
@@ -86,60 +87,81 @@ class ContextSelection:
     compacted: bool
 
 
-def select_context(messages: list[dict[str, Any]], settings: TalkSettings) -> ContextSelection:
-    """不设本地 token 上限；仅按图片数量筛选旧图文轮次，保留原始历史。"""
-    prepared = migrate_system_messages(messages)
-    groups: list[list[dict[str, Any]]] = []
-    for message in prepared[1:]:
-        if message.get("prefix") is True:
+def _resolve_image(
+    part: dict[str, Any], image_loader: Callable[[str], dict[str, Any]] | None,
+) -> dict[str, Any]:
+    if part["type"] == "image_ref":
+        if image_loader is None or not part.get("image_id"):
+            raise ImageInputError("图片引用无法读取，请重新提供图片。")
+        image = image_loader(str(part["image_id"]))
+    else:
+        url = part.get("image_url")
+        if isinstance(url, dict):
+            url = url.get("url")
+        image = {"type": "input_image", "image_url": url, "detail": part.get("detail", "auto")}
+    url = image.get("image_url")
+    if not isinstance(url, str) or not url.startswith(("data:image/", "https://", "http://")):
+        raise ImageInputError("图片尚未转换为可读取的图像内容。")
+    return image
+
+
+def select_context(
+    messages: list[dict[str, Any]], settings: TalkSettings, *,
+    history_message_count: int = 0,
+    image_input_enabled: bool = False,
+    image_loader: Callable[[str], dict[str, Any]] | None = None,
+) -> ContextSelection:
+    """按入轮前的历史边界准备请求；旧图失败只影响对应图片块。"""
+    history: list[dict[str, Any]] = []
+    current: list[dict[str, Any]] = []
+    for index, message in enumerate(messages):
+        if message.get("role") in {"system", "developer"} or message.get("prefix") is True:
             continue
-        if (message.get("role") == "user" and not message.get("_context_supplement")) or not groups:
-            groups.append([])
-        groups[-1].append(message)
-    fixed_cost = _message_cost(prepared[0], settings.context_image_tokens)[0]
-    fixed_cost += _text_tokens(json.dumps(TOOLS_CONFIG, ensure_ascii=False, separators=(",", ":")))
-    costs = [tuple(map(sum, zip(*(
-        _message_cost(message, settings.context_image_tokens) for message in group
-    )))) for group in groups]
-    selected = list(range(len(groups)))
-    latest_image = next((index for index in range(len(groups) - 1, -1, -1) if costs[index][1]), None)
-    # 没有新图的追问必须继续提供最近图文轮次，不能只剩“[图片]”占位。
-    pinned = latest_image if groups and not costs[-1][1] else None
+        batch = history if index < history_message_count else current
+        batch.append(copy.deepcopy(message))
+    prepared = [current_system_message(), *history, *current]
+    _validate_pairs(prepared)
 
-    def totals() -> tuple[int, int]:
-        notice_cost = 128 if len(selected) < len(groups) else 0
-        return (
-            fixed_cost + notice_cost + sum(costs[index][0] for index in selected),
-            sum(costs[index][1] for index in selected),
-        )
+    image_count = 0
+    compacted = False
+    # 本轮图片优先；旧图从近到远填充余量，最终消息和块顺序不变。
+    for batch, historical in ((current, False), (reversed(history), True)):
+        slots: list[tuple[list[dict[str, Any]], int]] = []
+        for message in batch:
+            content = message.get("content")
+            if not isinstance(content, list):
+                continue
+            for index, part in enumerate(content):
+                if not isinstance(part, dict):
+                    raise ValueError("历史消息内容块无效")
+                if part.get("type") in IMAGE_TYPES:
+                    slots.append((content, index))
+        if not historical and slots:
+            if not image_input_enabled:
+                raise ImageCapabilityError("当前入口尚未配置原生图像输入能力。")
+            if len(slots) > settings.max_images:
+                raise ContextImageLimitError(
+                    f"当前轮次的图片数量为 {len(slots)} 张，超过上限 {settings.max_images} 张。"
+                    "请分次处理图片或调整 max_images；本人的历史已保留。"
+                )
+        for content, index in slots:
+            if not image_input_enabled:
+                reason = "当前入口未启用看图"
+            elif image_count >= settings.max_images:
+                reason = "超过本次图片数量上限"
+            else:
+                try:
+                    content[index] = _resolve_image(content[index], image_loader)
+                except ImageInputError:
+                    if not historical:
+                        raise
+                    reason = "无法读取图片内容"
+                else:
+                    image_count += 1
+                    continue
+            content[index] = {"type": "text", "text": f"[历史图片不可用：{reason}。]"}
+            compacted = True
 
-    tokens, images = totals()
-    compacted = images > settings.max_images
-    while images > settings.max_images:
-        removable = next((
-            index for index in selected
-            if index not in {len(groups) - 1, pinned} and costs[index][1]
-        ), None)
-        if removable is None:
-            break
-        selected.remove(removable)
-        tokens, images = totals()
-    if images > settings.max_images:
-        raise ContextImageLimitError(
-            f"当前轮次及必须保留的最近图文中，图片数量为 {images} 张，超过上限 {settings.max_images} 张。"
-            "请分次处理图片或调整 max_images；本人的历史已保留。"
-        )
-    omitted = len(groups) - len(selected)
-    result = [prepared[0]]
-    if omitted:
-        result.append({
-            "role": "user",
-            "content": (
-                f"[上下文范围说明] 因图片数量上限，本次未包含 {omitted} 个早期图文轮次，原始历史仍保留。"
-                "下文保留的图片均有实际图像内容；更早的图片需要用户明确引用后恢复，不可凭占位或猜测回答。"
-            ),
-        })
-    for index in selected:
-        _validate_pairs(groups[index])
-        result.extend(groups[index])
-    return ContextSelection(result, selected[0] if selected else 0, omitted, tokens, images, compacted)
+    tokens = _text_tokens(json.dumps(TOOLS_CONFIG, ensure_ascii=False, separators=(",", ":")))
+    tokens += sum(_message_cost(message, settings.context_image_tokens) for message in prepared)
+    return ContextSelection(prepared, 0, 0, tokens, image_count, compacted)

@@ -135,7 +135,7 @@ class TalkController:
             elif len(decision.command_text.split()) != 1:
                 self.sender.send_text(target, "该命令不接受目标 QQ 号或其他参数。", at_sender=target.is_group)
             elif name == "查看剩余轮次":
-                commands.show_remained_times(target, self.sender)
+                commands.show_remained_times(target, self.sender, owner=self._owner(msg))
             elif name == "查看历史对话":
                 commands.show_history(target, self.sender)
             elif name == "重发图片":

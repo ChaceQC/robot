@@ -50,8 +50,8 @@ def manage_group_blacklist(
     sender.send_text(msg, f"{source_name} 群黑名单移除成功！", at_sender=msg.is_group)
 
 
-def show_remained_times(msg: ReplyTarget, sender: MessageSender) -> None:
-    remaining = max(0, MAX_AI_TALK - state.snapshot(msg.user_id)["cnt"])
+def show_remained_times(msg: ReplyTarget, sender: MessageSender, *, owner: bool) -> None:
+    remaining = "不限" if owner else max(0, MAX_AI_TALK - state.snapshot(msg.user_id)["cnt"])
     sender.send_text(msg, f"\n剩余对话次数：{remaining}", at_sender=True)
 
 
@@ -94,6 +94,10 @@ def history_text(content) -> str:
 
 
 def show_history(msg: ReplyTarget, sender: MessageSender) -> None:
+    if msg.is_group:
+        sender.send_text(msg, "请私聊机器人查看对话历史")
+        return
+
     history = []
     for item in state.snapshot(msg.user_id)["messages"]:
         if item.get("role") not in {"user", "assistant"} or item.get("tool_calls"):

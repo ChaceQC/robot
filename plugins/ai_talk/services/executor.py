@@ -13,7 +13,7 @@ from robot_core.observability import logger
 from plugins.ai_talk.messaging.inputs import ConversationInput, build_user_message
 from plugins.ai_talk.messaging.sending import DeliveryError, MessageSender, ReplyTarget
 from plugins.ai_talk.services import chat_client
-from plugins.ai_talk.services.context import ContextImageLimitError, select_context
+from plugins.ai_talk.services.context import ContextImageLimitError, ImageCapabilityError, select_context
 from plugins.ai_talk.services.tool_registry import ToolContext, ToolFailure, ToolRegistry, ToolResult
 from plugins.ai_talk.services.usage import TokenUsage, summarize_usage
 from plugins.ai_talk.sessions import state
@@ -192,11 +192,13 @@ class SingleTurnExecutor:
 
     def _model(self, *, final: bool) -> dict[str, Any]:
         self.check_active()
-        selection = select_context(self.lease.messages, self.settings)
-        request = chat_client.build_completion_request(
-            selection.messages, self.lease.user_id, self.provider, image_loader=self._load_image,
+        selection = select_context(
+            self.lease.messages, self.settings, history_message_count=self.lease.base_message_count,
             image_input_enabled=self.provider in self.settings.image_input_providers,
-            max_images=self.settings.max_images, profile=self.profile,
+            image_loader=self._load_image,
+        )
+        request = chat_client.build_completion_request(
+            selection.messages, self.lease.user_id, self.provider, profile=self.profile,
         )
         if final:
             request["tool_choice"] = "none"
@@ -578,7 +580,7 @@ class SingleTurnExecutor:
             status = exc.completion.status if exc.completion.status in {"interrupted", "cancelled"} else "failed"
             code = exc.completion.error_code
             text = "模型未完整完成响应，本轮未扣次数；可重新提问。"
-        elif isinstance(exc, chat_client.ImageCapabilityError):
+        elif isinstance(exc, ImageCapabilityError):
             options = "、".join(f"#{name}" for name in self.settings.image_input_providers)
             text = str(exc) + (f" 请使用已配置支持图文的入口：{options}。" if options else " 请由管理员配置支持图文的入口；本人历史已保留。")
         elif isinstance(exc, ContextImageLimitError):
@@ -645,7 +647,7 @@ class SingleTurnExecutor:
                 self.profile = chat_client.provider_profile(self.provider)
                 self._checkpoint("input", status="running")
                 if value.images and self.provider not in settings.image_input_providers:
-                    raise chat_client.ImageCapabilityError("当前入口尚未配置原生图像输入能力。")
+                    raise ImageCapabilityError("当前入口尚未配置原生图像输入能力。")
                 try:
                     self.images.cleanup(settings)
                 except Exception as exc:

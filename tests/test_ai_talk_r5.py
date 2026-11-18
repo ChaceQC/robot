@@ -11,8 +11,12 @@ from unittest.mock import Mock, patch
 
 import requests
 
+from plugins.ai_talk.features.ai_talk import TalkController
 from plugins.ai_talk.services import chat_client
 from plugins.ai_talk.services.usage import TokenUsage
+from plugins.ai_talk.sessions import state
+from plugins.ai_talk.settings.config import MAX_AI_TALK
+from robot_core.security.permissions import Permission
 from scripts import check_ai_talk_readiness as readiness
 
 
@@ -106,6 +110,59 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(checked["error_type"], "ConnectionError")
         self.assertEqual(checked["delivery"], "not_tested")
         self.assertNotIn("private-sentinel", json.dumps(checked))
+
+
+class SessionCommandTests(unittest.TestCase):
+    def setUp(self):
+        storage = Mock()
+        storage.get_value.return_value = {}
+        self.send = Mock(return_value="receipt")
+        context = SimpleNamespace(
+            storage=storage, reply=SimpleNamespace(send_message_once=self.send), Permission=Permission,
+            bot=SimpleNamespace(
+                can_execute=lambda msg: True,
+                has_permission=lambda permission, user: permission != Permission.owner or user == "1",
+            ),
+        )
+        with patch.object(state, "initialize_state"):
+            self.controller = TalkController(context)
+
+    def handle(self, command, *, user="101", group=None):
+        self.controller.handle(SimpleNamespace(
+            is_message=True, user_id=user, self_id="900", is_group=group is not None, group_id=group,
+            message_id="incoming", time=1700000000,
+            messages=[{"type": "text", "data": {"text": f"#ds {command}"}}],
+        ))
+
+    def test_history_group_only_prompts_and_private_sends_requester_history(self):
+        history = {"messages": [{"role": "user", "content": "自己的历史"}]}
+        with patch.object(state, "snapshot", return_value=history) as snapshot:
+            self.handle("查看历史对话", group="10")
+            snapshot.assert_not_called()
+            self.send.assert_called_once_with(
+                [("text", "请私聊机器人查看对话历史")], group_id="10", user_id=None, timeout=10.0,
+            )
+            self.send.reset_mock()
+            self.handle("查看历史对话")
+        snapshot.assert_called_once_with("101")
+        self.send.assert_called_once()
+        self.assertEqual(self.send.call_args.kwargs["user_id"], "101")
+        self.assertIsNone(self.send.call_args.kwargs["group_id"])
+        self.assertIn("自己的历史", repr(self.send.call_args.args[0]))
+
+    def test_owner_has_unlimited_rounds_and_other_user_sees_remaining_count(self):
+        with patch.object(state, "snapshot", return_value={"cnt": MAX_AI_TALK - 3}) as snapshot:
+            self.handle("查看剩余轮次", user="1")
+            snapshot.assert_not_called()
+            self.send.assert_called_once_with(
+                [("text", "\n剩余对话次数：不限")], group_id=None, user_id="1", timeout=10.0,
+            )
+            self.send.reset_mock()
+            self.handle("查看剩余轮次")
+        snapshot.assert_called_once_with("101")
+        self.send.assert_called_once_with(
+            [("text", "\n剩余对话次数：3")], group_id=None, user_id="101", timeout=10.0,
+        )
 
 
 if __name__ == "__main__":
