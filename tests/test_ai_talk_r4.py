@@ -530,7 +530,7 @@ class ImageGenerationTests(unittest.TestCase):
             image_arguments(image_ids=[123]), image_arguments(regenerate="false", image_ids=["image"]),
         ):
             with self.assertRaises(ToolFailure):
-                registry.validate("edit_image", json.dumps(arguments))
+                registry.validate("edit_image", arguments, raw_length=len(json.dumps(arguments)))
         save_settings(self.storage, {"image_generation_enabled": False})
         self.responses(fixtures.completion(None, [call("generate_image", image_arguments())]), fixtures.completion("生图未启用。"))
         lease = self.run_message(fixtures.message("#ds 画一张图", mid="disabled"))

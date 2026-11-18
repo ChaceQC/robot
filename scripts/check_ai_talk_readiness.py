@@ -23,7 +23,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from plugins.ai_talk.settings.providers import provider_profile
-from plugins.ai_talk.settings.runtime import read_settings
+from plugins.ai_talk.settings.runtime import TalkSettings, read_settings
 from plugins.gpt_image.config import get_settings
 from robot_core.configuration.config.facade import Config
 
@@ -85,13 +85,13 @@ def check_provider(provider: str, *, probe: bool = False) -> dict[str, Any]:
         return result
 
     from plugins.ai_talk.services import chat_client
+    from plugins.ai_talk.services.context import select_context
     from plugins.ai_talk.services.usage import summarize_usage
 
     started = time.monotonic()
     try:
-        request = chat_client.build_completion_request(
-            [{"role": "user", "content": "仅回复 OK。"}], "0", provider, profile=profile,
-        )
+        selection = select_context([{"role": "user", "content": "仅回复 OK。"}], TalkSettings())
+        request = chat_client.build_completion_request(selection, "0", provider, profile=profile)
         request.update(tool_choice="none", max_output_tokens=128)
         client = chat_client.get_client(provider, profile=profile).with_options(
             timeout=min(15.0, profile.timeout_seconds), max_retries=0,

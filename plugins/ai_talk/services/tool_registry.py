@@ -76,27 +76,16 @@ class ToolSpec:
             "strict": True, "parameters": self.parameters,
         }}
 
-    def arguments(self, raw: str) -> dict[str, Any]:
-        def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-            result: dict[str, Any] = {}
-            for key, value in pairs:
-                if key in result:
-                    raise ValueError
-                result[key] = value
-            return result
-
-        def invalid_constant(_: str) -> None:
-            raise ValueError
-
+    def arguments(self, args: dict[str, Any], *, raw_length: int) -> dict[str, Any]:
         try:
-            if not isinstance(raw, str) or len(raw) > 16384:
+            if raw_length > 16384:
                 raise ValueError
-            args = json.loads(raw, object_pairs_hook=unique, parse_constant=invalid_constant)
             properties = self.parameters["properties"]
-            if not isinstance(args, dict) or args.keys() - properties.keys():
+            if args.keys() - properties.keys():
                 raise ValueError
             if set(self.parameters.get("required", ())) - args.keys():
                 raise ValueError
+            normalized: dict[str, Any] = {}
             for name, value in args.items():
                 rule = properties[name]
                 if rule["type"] == "string":
@@ -104,7 +93,7 @@ class ToolSpec:
                         raise ValueError
                     if not rule.get("minLength", 1) <= len(value) <= rule.get("maxLength", 4096):
                         raise ValueError
-                    args[name] = value.strip()
+                    value = value.strip()
                 elif rule["type"] == "integer":
                     if type(value) is not int or not rule.get("minimum", 0) <= value <= rule.get("maximum", 1_000_000):
                         raise ValueError
@@ -116,11 +105,12 @@ class ToolSpec:
                         raise ValueError
                     if any(not isinstance(item, str) or not item.strip() or len(item) > 64 for item in value):
                         raise ValueError
-                    args[name] = [item.strip() for item in value]
+                    value = [item.strip() for item in value]
                 else:
                     raise ValueError("不支持的工具参数类型")
-            return args
-        except (ValueError, TypeError, RecursionError):
+                normalized[name] = value
+            return normalized
+        except ValueError:
             raise ToolFailure(
                 "invalid_arguments", f"参数不符合 {self.name} 的 schema；请检查必填字段、类型、长度，且不要传入额外字段。",
             ) from None
@@ -193,8 +183,8 @@ class ToolRegistry:
         if len(self.specs) != len(specs):
             raise ValueError("工具名称重复")
 
-    def validate(self, name: str, raw: str) -> tuple[ToolSpec, dict[str, Any]]:
+    def validate(self, name: str, arguments: dict[str, Any], *, raw_length: int) -> tuple[ToolSpec, dict[str, Any]]:
         spec = self.specs.get(name)
         if spec is None:
             raise ToolFailure("unknown_tool", "未知工具，请使用当前提供的工具名称。")
-        return spec, spec.arguments(raw)
+        return spec, spec.arguments(arguments, raw_length=raw_length)

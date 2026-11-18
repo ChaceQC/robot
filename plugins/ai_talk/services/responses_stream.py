@@ -6,7 +6,7 @@ import threading
 import time
 from contextlib import closing
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 from plugins.ai_talk.services.usage import TokenUsage, value_of
 
@@ -21,6 +21,7 @@ class StreamCompletion:
     status: str = "completed"
     usage: TokenUsage = field(default_factory=TokenUsage)
     error_code: str = ""
+    tool_arguments: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def require_completed(self) -> None:
         if self.status != "completed" or self.error_code:
@@ -75,7 +76,7 @@ class _Call:
             self.item_complete = value_of(item, "status") in {None, "completed"}
             self.finalized = isinstance(arguments, str) or self.finalized
 
-    def result(self) -> dict[str, Any]:
+    def result(self) -> tuple[dict[str, Any], dict[str, Any]]:
         if not self.finalized or not self.item_complete or not self.call_id.strip() or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", self.name):
             raise _ProtocolError("工具调用未完整接收")
         if len(self.arguments) > 262144:
@@ -86,7 +87,8 @@ class _Call:
             raise _ProtocolError("工具参数不是完整的 JSON 对象") from None
         if not isinstance(parsed, dict):
             raise _ProtocolError("工具参数不是对象")
-        return {"id": self.call_id, "type": "function", "function": {"name": self.name, "arguments": self.arguments}}
+        call = {"id": self.call_id, "type": "function", "function": {"name": self.name, "arguments": self.arguments}}
+        return call, parsed
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -128,13 +130,11 @@ def stream_completion(
     client: Any,
     request: dict[str, Any],
     *,
-    on_content: Callable[[str], None] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> StreamCompletion:
     """终止事件确认成功后才暴露工具调用；异常结果仍携带已收到的真实用量。"""
     started = time.perf_counter()
     texts: dict[tuple[int, int, str], str] = {}
-    reasoning: list[str] = []
     calls: dict[int, _Call] = {}
     incomplete_messages: set[int] = set()
     first_content: float | None = None
@@ -157,8 +157,6 @@ def stream_completion(
         texts[key] = texts.get(key, "") + text if delta else text
         if text and first_content is None:
             first_content = time.perf_counter() - started
-        if text and delta and on_content is not None:
-            on_content(text)
 
     def completed_item(index: int, item: Any) -> None:
         kind = value_of(item, "type")
@@ -194,10 +192,6 @@ def stream_completion(
                     if type(content_index) is not int or content_index < 0:
                         raise _ProtocolError("内容索引无效")
                     text_part(output_index(event), content_index, "refusal" if refusal else "output_text", value_of(event, field_name, ""), delta=delta)
-                elif event_type in {"response.reasoning_summary_text.delta", "response.reasoning_text.delta"}:
-                    delta = value_of(event, "delta", "")
-                    if isinstance(delta, str):
-                        reasoning.append(delta)
                 elif event_type == "response.output_item.added":
                     item = value_of(event, "item")
                     if value_of(item, "type") == "function_call":
@@ -250,22 +244,30 @@ def stream_completion(
         error_code = f"request_http_{http_status}" if type(http_status) is int and 400 <= http_status <= 599 else "transport_error"
 
     tool_results: list[dict[str, Any]] = []
+    tool_arguments: dict[str, dict[str, Any]] = {}
     if status == "completed":
         try:
-            tool_results = [calls[index].result() for index in sorted(calls)]
-            if len({call["id"] for call in tool_results}) != len(tool_results):
-                raise _ProtocolError("重复的工具调用 ID")
+            for index in sorted(calls):
+                call = calls[index]
+                tool_result, arguments = call.result()
+                if call.call_id in tool_arguments:
+                    raise _ProtocolError("重复的工具调用 ID")
+                tool_results.append(tool_result)
+                tool_arguments[call.call_id] = arguments
         except _ProtocolError:
-            status, error_code, tool_results = "failed", "invalid_tool_call", []
+            status, error_code = "failed", "invalid_tool_call"
+            tool_results.clear()
+            tool_arguments.clear()
     content = "".join(texts[key] for key in sorted(texts))
     if status == "completed" and not tool_results and not content.strip():
         status, error_code = "failed", "empty_response"
-    message: dict[str, Any] = {"role": "assistant", "content": content or None, "reasoning_content": "".join(reasoning)}
+    message: dict[str, Any] = {"role": "assistant", "content": content or None}
     if tool_results:
         message["tool_calls"] = tool_results
     result = StreamCompletion(
         message, ("tool_calls" if tool_results else "stop") if status == "completed" else status,
         first_content, time.perf_counter() - started, chunks, status, usage, error_code,
+        tool_arguments=tool_arguments,
     )
     if cancelled:
         raise CompletionCancelled(result)

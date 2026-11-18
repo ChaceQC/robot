@@ -190,16 +190,14 @@ class SingleTurnExecutor:
         except Exception as exc:
             logger.logger.warning("AI 提示投递未确认 error_type=%s", type(exc).__name__)
 
-    def _model(self, *, final: bool) -> dict[str, Any]:
+    def _model(self, *, final: bool) -> chat_client.StreamCompletion:
         self.check_active()
         selection = select_context(
             self.lease.messages, self.settings, history_message_count=self.lease.base_message_count,
             image_input_enabled=self.provider in self.settings.image_input_providers,
             image_loader=self._load_image,
         )
-        request = chat_client.build_completion_request(
-            selection.messages, self.lease.user_id, self.provider, profile=self.profile,
-        )
+        request = chat_client.build_completion_request(selection, self.lease.user_id, self.provider, profile=self.profile)
         if final:
             request["tool_choice"] = "none"
         limit = min(self.deadline if final else self.tool_deadline, time.monotonic() + self.profile.timeout_seconds)
@@ -256,9 +254,7 @@ class SingleTurnExecutor:
             )
         self.check_active()
         response.require_completed()
-        message = copy.deepcopy(response.message)
-        message["reasoning_content"] = ""
-        return message
+        return response
 
     def _load_image(self, image_id: str) -> dict[str, Any]:
         self.check_active()
@@ -300,12 +296,12 @@ class SingleTurnExecutor:
                 if count < 1:
                     raise ToolFailure("result_budget", "工具结果的必要内容超过单次返回长度上限。")
 
-    def _tool(self, call: dict[str, Any], *, enabled: bool) -> ToolResult:
+    def _tool(self, call: dict[str, Any], parsed: dict[str, Any], *, enabled: bool) -> ToolResult:
         function = call["function"]
         name, raw = function["name"], function["arguments"]
         record = self.call_records[call["id"]]
         try:
-            spec, arguments = self.registry.validate(name, raw)
+            spec, arguments = self.registry.validate(name, parsed, raw_length=len(raw))
         except ToolFailure as exc:
             result = exc.result
             signature = hashlib.sha256((name + raw).encode("utf-8")).hexdigest()
@@ -393,11 +389,11 @@ class SingleTurnExecutor:
         self.results[signature] = result
         return result
 
-    def _tools(self, message: dict[str, Any], *, enabled: bool) -> None:
+    def _tools(self, response: chat_client.StreamCompletion, *, enabled: bool) -> None:
+        message = response.message
         calls = message["tool_calls"]
-        ids = [call.get("id") for call in calls]
-        if any(not isinstance(value, str) or not value for value in ids) or len(set(ids)) != len(ids) or set(ids) & self.call_records.keys():
-            raise ToolFailure("invalid_tool_call", "模型返回了缺失或重复的调用 ID。")
+        if response.tool_arguments.keys() & self.call_records.keys():
+            raise ToolFailure("invalid_tool_call", "模型返回了本轮已使用的调用 ID。")
         self.lease.messages.append(message)
         for call in calls:
             record = {"id": call["id"], "name": call["function"]["name"], "status": "pending", "attempts": 0}
@@ -410,7 +406,7 @@ class SingleTurnExecutor:
             started = time.monotonic()
             record = self.call_records[call["id"]]
             try:
-                result = self._tool(call, enabled=enabled and not self.stop_reason)
+                result = self._tool(call, response.tool_arguments[call["id"]], enabled=enabled and not self.stop_reason)
             finally:
                 record["elapsed_seconds"] = round(time.monotonic() - started, 3)
             record.update(status="completed" if result.ok else "failed", result=result.record())
@@ -461,7 +457,7 @@ class SingleTurnExecutor:
                 self.lease.messages.append({"role": "user", "content": "[本轮执行状态] 不再新增工具。请根据已确认的结果回答，明确说明失败或未完成的部分。"})
                 final_notice = True
             try:
-                message = self._model(final=final)
+                response = self._model(final=final)
             except ContextImageLimitError as exc:
                 if any(item.get("result", {}).get("ok") for item in self.checkpoint["calls"]):
                     return str(exc) + "\n\n" + self._partial_answer("image_count_limit")
@@ -477,13 +473,14 @@ class SingleTurnExecutor:
                 if self.generated_images and not isinstance(exc, InterruptedError):
                     return self._partial_answer("model_failed_after_image")
                 raise
+            message = response.message
             if not message.get("tool_calls"):
                 answer = message.get("content") or ""
                 if not isinstance(answer, str) or not answer.strip():
                     raise ToolFailure("empty_response", "模型未返回有效正文。")
                 self.lease.messages.append(message)
                 return answer
-            self._tools(message, enabled=not final)
+            self._tools(response, enabled=not final)
             if self.generated_images and self.provider not in self.settings.image_input_providers:
                 return "图片已生成并保存，可引用结果继续修改。当前对话入口尚未启用原生图像输入，未对生成内容作视觉确认。"
             if final:

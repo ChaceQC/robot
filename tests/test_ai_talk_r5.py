@@ -15,7 +15,7 @@ from plugins.ai_talk.features.ai_talk import TalkController
 from plugins.ai_talk.services import chat_client
 from plugins.ai_talk.services.usage import TokenUsage
 from plugins.ai_talk.sessions import state
-from plugins.ai_talk.settings.config import MAX_AI_TALK
+from plugins.ai_talk.settings.config import MAX_AI_TALK, SYSTEM_PROMPT
 from robot_core.security.permissions import Permission
 from scripts import check_ai_talk_readiness as readiness
 
@@ -82,8 +82,13 @@ class ReadinessTests(unittest.TestCase):
         ):
             result = readiness.check_provider("ds", probe=True)
         self.assertEqual(stream.call_count, 1)
-        self.assertEqual(stream.call_args.args[1]["tool_choice"], "none")
-        self.assertEqual(stream.call_args.args[1]["max_output_tokens"], 128)
+        request = stream.call_args.args[1]
+        self.assertEqual(request["input"], [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": "仅回复 OK。"},
+        ])
+        self.assertEqual(request["tool_choice"], "none")
+        self.assertEqual(request["max_output_tokens"], 128)
         self.assertEqual(result["status"], "failed")
         self.assertIsNone(result["usage"]["input_tokens"])
         self.assertIsNone(result["usage"]["cache_hit_ratio"])

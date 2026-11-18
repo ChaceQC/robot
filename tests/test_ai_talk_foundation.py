@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import copy
 import io
+import json
 import sqlite3
 import subprocess
 import tempfile
@@ -76,10 +77,13 @@ def image_segment(payload):
 
 
 def completion(value="answer", calls=None):
-    result = {"role": "assistant", "content": value, "reasoning_content": ""}
+    result = {"role": "assistant", "content": value}
     if calls:
         result["tool_calls"] = calls
-    return chat_client.StreamCompletion(result, "tool_calls" if calls else "stop", 0.01, 0.02, 1)
+    return chat_client.StreamCompletion(
+        result, "tool_calls" if calls else "stop", 0.01, 0.02, 1,
+        tool_arguments={call["id"]: json.loads(call["function"]["arguments"]) for call in calls or ()},
+    )
 
 
 class FakeReply:

@@ -7,7 +7,7 @@ from typing import Any
 
 from openai import OpenAI
 
-from plugins.ai_talk.services.context import migrate_system_messages
+from plugins.ai_talk.services.context import ContextSelection
 from plugins.ai_talk.services.responses_stream import (
     CompletionCancelled, CompletionError, StreamCompletion, stream_completion,
 )
@@ -61,7 +61,7 @@ def warm_client(provider: str = "ds") -> bool:
 
 
 def build_completion_request(
-    messages: list[dict[str, Any]],
+    selection: ContextSelection,
     user_id: str,
     provider: str = "ds",
     *,
@@ -72,7 +72,7 @@ def build_completion_request(
         raise ValueError("AI 服务商与请求档案不一致")
     request = {
         "model": profile.model,
-        "input": prepare_response_input(messages),
+        "input": _encode_response_input(selection.messages),
         "tools": prepare_response_tools(TOOLS_CONFIG),
         "tool_choice": "auto",
     }
@@ -85,29 +85,13 @@ def build_completion_request(
     return request
 
 
-def prepare_request_messages(
-    messages: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    """规则只注入一次；历史动态内容不重写，内部推理不伪装成可回放文本。"""
-
-    prepared: list[dict[str, Any]] = []
-    for original in migrate_system_messages(messages):
-        if original.get("prefix") is True:
-            continue
-        message = copy.deepcopy(original)
-        message.pop("prefix", None)
-        message.pop("reasoning_content", None)
-        prepared.append(message)
-    return prepared
-
-
-def prepare_response_input(
+def _encode_response_input(
     messages: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """将已准备的聊天消息转换为 Responses input items。"""
 
     response_input: list[dict[str, Any]] = []
-    for message in prepare_request_messages(messages):
+    for message in messages:
         role = message.get("role")
         if role in {"system", "user", "assistant"}:
             content = message.get("content")
@@ -162,19 +146,3 @@ def prepare_response_tools(
         function = copy.deepcopy(tool.get("function") or {})
         response_tools.append({"type": "function", **function})
     return response_tools
-
-
-def request_context_chars(request: dict[str, Any]) -> int:
-    return sum(_input_item_size(item) for item in request.get("input", []))
-
-
-def _input_item_size(item: dict[str, Any]) -> int:
-    content = item.get("content")
-    size = (
-        sum(len(str(part.get("text") or "")) for part in content if isinstance(part, dict))
-        if isinstance(content, list) else len(str(content or ""))
-    )
-    size += len(str(item.get("output") or ""))
-    size += len(str(item.get("name") or ""))
-    size += len(str(item.get("arguments") or ""))
-    return size

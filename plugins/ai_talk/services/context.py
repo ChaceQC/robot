@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import json
 from dataclasses import dataclass
+from itertools import chain
 from typing import Any, Callable
 
 from plugins.ai_talk.settings.config import SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION, TOOLS_CONFIG
@@ -13,6 +14,7 @@ from plugins.gpt_image.services.image_inputs import ImageInputError
 # 旧历史可能包含此标记；不再根据旧 token 窗口裁剪请求。
 CONTEXT_WINDOW_KEY = "_context_start_turn"
 IMAGE_TYPES = {"image_ref", "input_image", "image_url"}
+_LEGACY_MESSAGE_KEYS = {"prefix", "reasoning_content", CONTEXT_WINDOW_KEY}
 
 
 class ContextImageLimitError(ValueError):
@@ -80,7 +82,6 @@ def _validate_pairs(messages: list[dict[str, Any]]) -> None:
 @dataclass(frozen=True, slots=True)
 class ContextSelection:
     messages: list[dict[str, Any]]
-    start_turn: int
     omitted_turns: int
     estimated_input_tokens: int
     image_count: int
@@ -111,39 +112,47 @@ def select_context(
     image_input_enabled: bool = False,
     image_loader: Callable[[str], dict[str, Any]] | None = None,
 ) -> ContextSelection:
-    """按入轮前的历史边界准备请求；旧图失败只影响对应图片块。"""
-    history: list[dict[str, Any]] = []
-    current: list[dict[str, Any]] = []
+    """按入轮前的历史边界准备请求，不改写原历史。"""
+    prepared = [current_system_message()]
+    current_images: list[tuple[list[dict[str, Any]], int]] = []
+    history_images: list[list[tuple[list[dict[str, Any]], int]]] = []
     for index, message in enumerate(messages):
         if message.get("role") in {"system", "developer"} or message.get("prefix") is True:
             continue
-        batch = history if index < history_message_count else current
-        batch.append(copy.deepcopy(message))
-    prepared = [current_system_message(), *history, *current]
+        content = message.get("content")
+        image_indexes = []
+        if isinstance(content, list):
+            for part_index, part in enumerate(content):
+                if not isinstance(part, dict):
+                    raise ValueError("历史消息内容块无效")
+                if part.get("type") in IMAGE_TYPES:
+                    image_indexes.append(part_index)
+        if image_indexes or not _LEGACY_MESSAGE_KEYS.isdisjoint(message):
+            message = {key: value for key, value in message.items() if key not in _LEGACY_MESSAGE_KEYS}
+        if image_indexes:
+            content = content.copy()
+            message["content"] = content
+            slots = [(content, part_index) for part_index in image_indexes]
+            if index < history_message_count:
+                history_images.append(slots)
+            else:
+                current_images.extend(slots)
+        prepared.append(message)
     _validate_pairs(prepared)
+
+    if current_images:
+        if not image_input_enabled:
+            raise ImageCapabilityError("当前入口尚未配置原生图像输入能力。")
+        if len(current_images) > settings.max_images:
+            raise ContextImageLimitError(
+                f"当前轮次的图片数量为 {len(current_images)} 张，超过上限 {settings.max_images} 张。"
+                "请分次处理图片或调整 max_images；本人的历史已保留。"
+            )
 
     image_count = 0
     compacted = False
     # 本轮图片优先；旧图从近到远填充余量，最终消息和块顺序不变。
-    for batch, historical in ((current, False), (reversed(history), True)):
-        slots: list[tuple[list[dict[str, Any]], int]] = []
-        for message in batch:
-            content = message.get("content")
-            if not isinstance(content, list):
-                continue
-            for index, part in enumerate(content):
-                if not isinstance(part, dict):
-                    raise ValueError("历史消息内容块无效")
-                if part.get("type") in IMAGE_TYPES:
-                    slots.append((content, index))
-        if not historical and slots:
-            if not image_input_enabled:
-                raise ImageCapabilityError("当前入口尚未配置原生图像输入能力。")
-            if len(slots) > settings.max_images:
-                raise ContextImageLimitError(
-                    f"当前轮次的图片数量为 {len(slots)} 张，超过上限 {settings.max_images} 张。"
-                    "请分次处理图片或调整 max_images；本人的历史已保留。"
-                )
+    for slots, historical in ((current_images, False), (chain.from_iterable(reversed(history_images)), True)):
         for content, index in slots:
             if not image_input_enabled:
                 reason = "当前入口未启用看图"
@@ -164,4 +173,4 @@ def select_context(
 
     tokens = _text_tokens(json.dumps(TOOLS_CONFIG, ensure_ascii=False, separators=(",", ":")))
     tokens += sum(_message_cost(message, settings.context_image_tokens) for message in prepared)
-    return ContextSelection(prepared, 0, 0, tokens, image_count, compacted)
+    return ContextSelection(prepared, 0, tokens, image_count, compacted)
