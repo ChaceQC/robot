@@ -22,6 +22,9 @@ from robot_core.persistence.storage import SQLiteStorage
 from tests import test_ai_talk_foundation as fixtures
 
 
+WAIT_NOTICE = "还在处理，完成后会回复"
+
+
 def call(name="now_time", arguments=None, call_id="call-1"):
     return {"id": call_id, "type": "function", "function": {
         "name": name, "arguments": json.dumps(arguments or {}, ensure_ascii=False),
@@ -120,11 +123,19 @@ class ExecutorTests(unittest.TestCase):
         entered, release = self.gate()
         save_settings(self.storage, {"max_active_requests": 1})
         self.responses(fixtures.completion(None, [call("web_search", {"query": "slow"}), call(call_id="not-started")]), fixtures.completion("new-answer"))
-        with patch.object(tool_functions, "web_search", side_effect=lambda *args, **kwargs: (entered.set(), release.wait(5), ToolResult(True, "stale"))[-1]), patch.object(tool_functions, "now_time") as now:
+        with (
+            patch.object(executor.threading, "Timer") as wait_timer,
+            patch.object(tool_functions, "web_search", side_effect=lambda *args, **kwargs: (entered.set(), release.wait(5), ToolResult(True, "stale"))[-1]),
+            patch.object(tool_functions, "now_time") as now,
+        ):
             old = self.start(fixtures.message("#ds old question", mid="old"))
             self.assertTrue(entered.wait(2))
             self.start(fixtures.message("#ds 停止", mid="stop"))
+            wait_timer.call_args.args[1]()  # 模拟停止时已经唤醒的定时器。
             self.assertTrue(old.finished.wait(2))
+            wait_timer.return_value.cancel.assert_called_once()
+            self.assertEqual(len(self.reply.sent), 1)
+            self.assertIn("已停止本人的本轮对话", repr(self.reply.sent[0]))
             fresh = self.run_message(fixtures.message("#ds fresh", mid="fresh"))
             now.assert_not_called()
             self.assertFalse(release.is_set())
@@ -369,45 +380,40 @@ class ExecutorTests(unittest.TestCase):
                 self.assertEqual(self.stream.call_count, before)
                 self.assertEqual(state.snapshot(str(300 + index))["cnt"], 1)
 
-    def test_progress_is_limited_and_only_final_reply_is_indexed(self):
+    def test_fast_tool_round_only_sends_final_reply(self):
         self.responses(fixtures.completion(None, [call("web_search", {"query": "one"})]), fixtures.completion(None, [call("web_search", {"query": "two"}, "two")]), fixtures.completion("final"))
         with patch.object(tool_functions, "web_search", return_value=ToolResult(True, "result")):
             lease = self.run_message(fixtures.message("#ds search"))
         record = self.run_record(lease)
-        self.assertLessEqual(len(self.reply.sent), 3)
-        self.assertEqual(record["reply_ids"], [self.reply.sent[-1][3]])
-        self.assertNotIn("已等待", repr(self.reply.sent))
+        self.assertEqual(len(self.reply.sent), 1)
+        self.assertIn("final", repr(self.reply.sent[0][2]))
+        self.assertEqual(record["reply_ids"], [self.reply.sent[0][3]])
 
-    def test_slow_search_and_model_report_distinct_progress_without_two_message_cap(self):
-        def respond(client, request, **kwargs):
-            self.calls.append(copy.deepcopy(request))
-            if len(self.calls) == 1:
-                return fixtures.completion(None, [call("web_search", {"query": "private-query-marker"})])
-            time.sleep(0.2)
-            return fixtures.completion("final answer")
+    def test_consecutive_tools_share_one_wait_notice_and_only_final_reply_is_indexed(self):
+        self.responses(
+            *(fixtures.completion(None, [call("web_search", {"query": value}, value)])
+              for value in ("private-query-marker", "two", "three")),
+            fixtures.completion("final answer"),
+        )
 
         def search(*args, **kwargs):
-            time.sleep(0.2)
+            time.sleep(0.08)
             return ToolResult(True, {"results": [{"title": "one"}, {"title": "two"}]})
 
-        self.stream.side_effect = respond
         with (
-            patch.object(executor, "PROGRESS_WAIT_SECONDS", 0.02),
-            patch.object(executor, "PROGRESS_MESSAGE_INTERVAL_SECONDS", 0.01),
+            patch.object(executor, "WAIT_NOTICE_SECONDS", 0.15),
             patch.object(tool_functions, "web_search", side_effect=search),
         ):
             lease = self.run_message(fixtures.message("#ds search"))
-        sent = repr(self.reply.sent)
-        self.assertGreater(len(self.reply.sent), 3)
-        self.assertIn("联网搜索仍在进行", sent)
-        self.assertIn("找到 2 条结果", sent)
-        self.assertIn("模型正在分析工具结果", sent)
-        self.assertNotIn("private-query-marker", sent)
+        self.assertEqual(len(self.reply.sent), 2)
+        notice, final = self.reply.sent
+        self.assertIn(("text", WAIT_NOTICE), notice[2])
+        self.assertIn("final answer", repr(final[2]))
+        self.assertNotIn("private-query-marker", repr(self.reply.sent))
         record = self.run_record(lease)
-        operation = record["checkpoint"]["calls"][0]
-        self.assertGreaterEqual(operation["elapsed_seconds"], 0.19)
-        self.assertGreaterEqual(operation["attempt_results"][0]["elapsed_seconds"], 0.19)
-        self.assertEqual(record["reply_ids"], [self.reply.sent[-1][3]])
+        runs = self.storage.repositories.ai_run
+        self.assertIsNone(runs.find_reply(record["source"], notice[3]))
+        self.assertEqual(runs.find_reply(record["source"], final[3])["run_id"], lease.run_id)
 
     def test_search_timeout_retry_reports_reason_and_attempt_timings(self):
         specs = tuple(replace(spec, timeout_seconds=0.08) if spec.name == "web_search" else spec for spec in TOOL_SPECS)
@@ -422,55 +428,54 @@ class ExecutorTests(unittest.TestCase):
 
         self.responses(fixtures.completion(None, [call("web_search", {"query": "search"})]), fixtures.completion("final"))
         with (
+            self.assertLogs(executor.logger.logger, level="INFO") as logs,
             patch.object(executor, "ToolRegistry", return_value=ToolRegistry(specs)),
-            patch.object(executor, "PROGRESS_WAIT_SECONDS", 0.02),
-            patch.object(executor, "PROGRESS_MESSAGE_INTERVAL_SECONDS", 0.01),
             patch.object(tool_functions, "web_search", side_effect=search),
         ):
             lease = self.run_message(fixtures.message("#ds search"))
-        self.assertIn("查询超时", repr(self.reply.sent))
-        self.assertIn("准备重试（2/2）", repr(self.reply.sent))
+        self.assertEqual(len(self.reply.sent), 1)
+        self.assertRegex("\n".join(logs.output), r"AI 工具准备重试 .*code=tool_timeout next_attempt=2")
         operation = self.run_record(lease)["checkpoint"]["calls"][0]
         self.assertEqual(operation["attempts"], 2)
         self.assertEqual(operation["attempt_results"][0]["error_code"], "tool_timeout")
         self.assertGreaterEqual(operation["attempt_results"][0]["elapsed_seconds"], 0.07)
         self.assertTrue(operation["attempt_results"][1]["ok"])
 
-    def test_progress_delivery_does_not_block_search_and_cancel_stops_new_notices(self):
-        progress_entered, release_progress = self.gate()
+    def test_wait_notice_delivery_does_not_block_final_reply(self):
+        wait_entered, release_wait = self.gate()
         search_entered, release_search = self.gate()
-        progress_sent, search_finished = threading.Event(), threading.Event()
+        wait_sent = threading.Event()
         original_send = self.reply.send_group_msg
 
         def send(group_id, messages):
-            if "正在联网搜索" in repr(messages):
-                progress_entered.set()
-                release_progress.wait(2)
+            if ("text", WAIT_NOTICE) in messages:
+                wait_entered.set()
+                release_wait.wait(5)
                 result = original_send(group_id, messages)
-                progress_sent.set()
+                wait_sent.set()
                 return result
             return original_send(group_id, messages)
 
         def search(*args, **kwargs):
             search_entered.set()
-            release_search.wait(2)
-            search_finished.set()
+            release_search.wait(5)
             return ToolResult(True, {"results": []})
 
-        self.responses(fixtures.completion(None, [call("web_search", {"query": "search"})]))
-        with patch.object(self.reply, "send_group_msg", side_effect=send), patch.object(tool_functions, "web_search", side_effect=search):
+        self.responses(fixtures.completion(None, [call("web_search", {"query": "search"})]), fixtures.completion("final"))
+        with (
+            patch.object(executor, "WAIT_NOTICE_SECONDS", 0.05),
+            patch.object(self.reply, "send_group_msg", side_effect=send),
+            patch.object(tool_functions, "web_search", side_effect=search),
+        ):
             lease = self.start(fixtures.message("#ds search"))
-            self.assertTrue(progress_entered.wait(1))
-            self.assertTrue(search_entered.wait(1), "progress delivery must not block search")
-            release_progress.set()
-            self.assertTrue(progress_sent.wait(1))
-            self.start(fixtures.message("#ds 停止", mid="stop"))
-            self.assertTrue(lease.finished.wait(1))
-            sent_count = len(self.reply.sent)
+            self.assertTrue(search_entered.wait(2))
+            self.assertTrue(wait_entered.wait(2))
             release_search.set()
-            self.assertTrue(search_finished.wait(1))
-            self.assertEqual(len(self.reply.sent), sent_count)
-        self.assertFalse(state.is_current(lease))
+            self.assertTrue(lease.finished.wait(1), "final reply must not wait for the notice send")
+            self.assertEqual(len(self.reply.sent), 1)
+            self.assertIn("final", repr(self.reply.sent[0][2]))
+            release_wait.set()
+            self.assertTrue(wait_sent.wait(2))
 
     def test_restart_recovers_checkpoint_without_replay_and_preserves_unknown_delivery(self):
         source = fixtures.MessageSource.from_message(fixtures.message(mid="crashed"))
