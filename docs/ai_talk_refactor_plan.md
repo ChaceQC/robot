@@ -49,7 +49,7 @@
 
 ## 5. 拆清对话、图片和投递的责任
 
-主要改 [executor.py](../plugins/ai_talk/services/executor.py)、[state.py](../plugins/ai_talk/sessions/state.py) 和 [generation.py](../plugins/gpt_image/services/generation.py)。前四步跑通后再移动职责，避免一边改行为一边搬代码。
+主要改 [executor.py](../plugins/ai_talk/services/executor.py)、[state.py](../plugins/ai_talk/sessions/state.py) 和 [generation.py](../plugins/_shared/ai_media/generation.py)。前四步跑通后再移动职责，避免一边改行为一边搬代码。
 
 1. `ai_talk` 入口负责得到本轮输入、会话和回复目标；执行器负责模型与工具循环并产出本轮结果；会话层用现有事务提交历史和计次；投递层负责发出结果并记录回执。从文本投递着手，删除等待线程与发送线程对同一成功回执的重复写入，让取得真实消息 ID 的路径落库一次。
 2. 让对话和独立 `#gpt` / `#gptgif` 通过同一个图片服务使用缓存、生成、编辑和计次。共享代码的依赖指向不依赖两个入口的模块，只提取确实共用的部分。生图恢复在服务初始化时执行一次；生图关闭时不把生成工具交给模型，普通对话不初始化生图。保留模型看图与独立生图各自的开关和能力边界。
