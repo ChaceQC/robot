@@ -26,14 +26,13 @@ def definitions(path: str, **bindings):
 
 
 class PluginRegressionTests(unittest.TestCase):
-    def scheduler_types(self):
-        from plugins.scheduler.services import task_models
-        from plugins.scheduler.services.task_scheduler import TaskScheduler
-
-        return task_models, TaskScheduler(Mock(), Mock())
-
     def test_delete_running_task_prevents_rescheduling(self):
-        models, service = self.scheduler_types()
+        from plugins.scheduler.services.task_scheduler import TaskScheduler
+        from robot_core.application.background import BackgroundExecutor
+
+        executor = BackgroundExecutor(max_workers=1)
+        self.addCleanup(executor.shutdown)
+        service = TaskScheduler(Mock(), Mock(), executor)
         started = threading.Event()
         finish = threading.Event()
 
@@ -42,24 +41,65 @@ class PluginRegressionTests(unittest.TestCase):
             if not finish.wait(2):
                 raise RuntimeError("test delivery was not released")
 
-        task = models.ScheduledTask(1, models.TaskType.INTERVAL, delivery, interval_seconds=60)
-        task.next_run = 0
-        service.tasks[1] = task
-        task.schedule(service.scheduler)
+        task_id = service.add_interval_task(delivery, interval_seconds=60)
+        service.scheduler.timefunc = Mock(return_value=service.tasks[task_id].next_run)
         worker = threading.Thread(target=lambda: service.scheduler.run(blocking=False), daemon=True)
         worker.start()
         try:
             self.assertTrue(started.wait(2))
-            self.assertTrue(service.remove_task(1))
+            self.assertTrue(service.remove_task(task_id))
         finally:
             finish.set()
             worker.join(2)
         self.assertFalse(worker.is_alive())
-        self.assertNotIn(1, service.tasks)
+        self.assertNotIn(task_id, service.tasks)
         self.assertEqual(service.scheduler.queue, [])
 
+    def test_due_tasks_retry_in_order_when_executor_is_full(self):
+        from plugins.scheduler.services import task_models
+        from plugins.scheduler.services.task_scheduler import TaskScheduler
+        from robot_core.application.background import BackgroundExecutor
+
+        executor = BackgroundExecutor(max_workers=1)
+        self.addCleanup(executor.shutdown)
+        release = threading.Event()
+        self.addCleanup(release.set)
+        self.assertIsNotNone(executor.submit(release.wait, 5))
+        rejected = threading.Event()
+        submit = executor.submit
+
+        def track_submission(work):
+            future = submit(work)
+            if future is None:
+                rejected.set()
+            return future
+
+        self.enterContext(patch.object(executor, "submit", side_effect=track_submission))
+        clock = Mock(return_value=1000)
+        self.enterContext(patch.object(task_models, "time", SimpleNamespace(time=clock)))
+        reply = Mock()
+        service = TaskScheduler(Mock(), reply, executor)
+        service.scheduler.timefunc = clock
+        for recipient in ("101", "102"):
+            service.add_interval_task("to_user", (recipient, [("text", "提醒")]), count=1)
+
+        clock.return_value = 1001
+        worker = threading.Thread(target=lambda: service.scheduler.run(blocking=False), daemon=True)
+        worker.start()
+        try:
+            self.assertTrue(rejected.wait(2))
+            self.assertEqual([(row.executions, row.next_run) for row in service.list_tasks()], [(0, 1001), (0, 1001)])
+            reply.send_private_msg.assert_not_called()
+        finally:
+            release.set()
+            worker.join(3)
+
+        self.assertFalse(worker.is_alive())
+        self.assertEqual([item.kwargs["user_id"] for item in reply.send_private_msg.call_args_list], ["101", "102"])
+        self.assertEqual([(row.status, row.executions) for row in service.list_tasks()], [("COMPLETED", 1)] * 2)
+
     def test_restore_interval_preserves_due_time_and_handles_old_snapshots(self):
-        models, _ = self.scheduler_types()
+        from plugins.scheduler.services import task_models as models
 
         def delivery():
             pass

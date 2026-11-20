@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import json
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -9,6 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import requests
 
+from plugins.media.bilibili import json_message, video as bilibili_video
 from plugins.media.bilibili.client import (
     BilibiliClient,
     BilibiliCookieError,
@@ -24,7 +27,6 @@ from plugins.media.bilibili.wbi import enc_wbi
 from plugins.media.bilibili.video import (
     _normalize_bilibili_asset_url,
     _resolve_video_url,
-    handle,
 )
 from plugins.media.shared.video_utils import (
     NAPCAT_VIDEO_UPLOAD_LIMIT_BYTES,
@@ -36,7 +38,15 @@ from plugins.media.shared.video_utils import (
     is_bilibili_url,
     should_send_video_as_file,
 )
+from robot_core.application.background import BackgroundExecutor
+from robot_core.commands.router import CommandRouter
+from robot_core.commands.services import CommandExecutionService
 from robot_core.foundation.types import Type
+from robot_core.plugins.domain.models import PluginSpec
+from robot_core.plugins.runtime.context import PluginContext
+from robot_napcat.message import Message
+from robot_napcat.message_parts.builder import MessageBuilder
+from robot_napcat.reply import Reply
 
 
 class FakeResponse:
@@ -285,52 +295,93 @@ class BilibiliHandlerTests(unittest.TestCase):
             page={"page": 1, "part": "测试视频"},
             stream=stream,
         )
-        message = SimpleNamespace(
-            is_group=True,
-            group_id="1013277263",
-            message_len=1,
-            messages=[
-                {
-                    "type": Type.Msg.text,
-                    "data": {
-                        "text": "https://www.bilibili.com/video/BV1rh4y1u7pd/",
-                    },
-                }
-            ],
-            self_id="123456",
-        )
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            video_path = Path(temp_dir) / "video.mp4"
-            video_path.write_bytes(b"video")
-            fake_client = MagicMock()
-            fake_client.__enter__.return_value = fake_client
-            fake_client.get_video.return_value = video
-            fake_client.download_video.return_value = video_path
-
+        url = "https://www.bilibili.com/video/BV1rh4y1u7pd/"
+        card = json.dumps({"meta": {"detail_1": {"qqdocurl": url}}})
+        group_id = "1013277263"
+        group_event = {
+            "post_type": "message",
+            "message_type": "group",
+            "group_id": group_id,
+            "user_id": "101",
+            "self_id": "123456",
+        }
+        ping_message = Message(group_event | {"message": "/ping"}, log_raw=False)
+        for feature, payload in (
+            ("bilibili_video", {"message": url}),
+            ("bilibili_json", {
+                "raw_message": f"[CQ:json,data={card}]",
+                "message": [{"type": Type.Msg.json, "data": {"data": card}}],
+            }),
+        ):
             with (
-                patch("plugins.media.bilibili.video.get_storage") as get_storage,
-                patch(
-                    "plugins.media.bilibili.video.BilibiliClient",
-                    return_value=fake_client,
-                ) as client_class,
-                patch(
-                    "plugins.media.bilibili.video.reply.set_message"
-                ) as set_message,
-                patch("plugins.media.bilibili.video.reply.send_group_msg"),
+                self.subTest(feature=feature),
+                tempfile.TemporaryDirectory() as temp_dir,
+                patch.object(bilibili_video, "BilibiliClient") as client_class,
+                ThreadPoolExecutor(max_workers=1) as event_thread,
             ):
-                get_storage.return_value.feature_items.return_value = [message.group_id]
-                client_class.canonical_url.return_value = (
-                    "https://www.bilibili.com/video/BV1rh4y1u7pd/"
-                )
-                handle(message)
+                video_path = Path(temp_dir) / "video.mp4"
+                video_path.write_bytes(b"video")
+                download_started = threading.Event()
+                release_download = threading.Event()
 
-            self.assertFalse(video_path.exists())
-            messages = set_message.call_args.args[0]
-            self.assertIn(
-                (Type.Msg.video, str(video_path.resolve())),
-                messages,
-            )
+                def download_video(*args, **kwargs):
+                    download_started.set()
+                    release_download.wait()
+                    return video_path
+
+                fake_client = client_class.return_value
+                fake_client.__enter__.return_value = fake_client
+                fake_client.get_video.return_value = video
+                fake_client.download_video.side_effect = download_video
+                client_class.canonical_url.return_value = url
+
+                storage = MagicMock()
+                storage.get_plugin_feature_state.return_value = {"enabled": True}
+                storage.feature_items.return_value = [group_id]
+                reply = MagicMock(spec=Reply)
+                builder = MessageBuilder()
+                reply.set_message.side_effect = lambda segments, nodes: nodes.extend(builder.build_message(segments))
+                background = BackgroundExecutor(max_workers=1)
+                permissions = SimpleNamespace(
+                    can_execute=lambda msg: True,
+                    has_permission=lambda permission, user_id: True,
+                )
+                router = CommandRouter(permissions)
+                bot = SimpleNamespace(
+                    storage=storage, reply=reply, background_executor=background, command_router=router,
+                )
+                plugin_root = Path("plugins/media")
+                context = PluginContext(bot, PluginSpec("media", plugin_root, plugin_root / "main.py", {}, []))
+                bilibili_video.register(context)
+                json_message.register(context)
+                handled = []
+                router.add(context.CmdType.text, handled.append, "/ping", context.Permission.users)
+                command_executor = CommandExecutionService()
+
+                def dispatch(message: Message) -> None:
+                    command_executor.execute(router.match(message), message)
+
+                try:
+                    event_thread.submit(dispatch, Message(group_event | payload, log_raw=False))
+                    self.assertTrue(download_started.wait(5), "Bilibili download did not start")
+                    event_thread.submit(dispatch, ping_message).result(timeout=5)
+                    self.assertEqual(handled, [ping_message])
+                    reply.send_group_msg.assert_not_called()
+                finally:
+                    release_download.set()
+                    background.shutdown()
+
+                fake_client.get_video.assert_called_once_with("BV1rh4y1u7pd", page_number=1)
+                reply.send_group_msg.assert_called_once()
+                sent = reply.send_group_msg.call_args.kwargs
+                self.assertEqual(sent["group_id"], group_id)
+                [(kind, nodes)] = sent["messages"]
+                self.assertEqual(kind, Type.Msg.node)
+                self.assertIn(
+                    {"type": Type.Msg.video, "data": {"file": str(video_path.resolve())}},
+                    nodes,
+                )
+                self.assertFalse(video_path.exists())
 
 
 class BilibiliClientTests(unittest.TestCase):

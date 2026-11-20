@@ -16,6 +16,7 @@ from plugins.ai_talk.services import chat_client
 from plugins.ai_talk.services.usage import TokenUsage
 from plugins.ai_talk.sessions import state
 from plugins.ai_talk.settings.config import MAX_AI_TALK, SYSTEM_PROMPT
+from robot_core.application.background import BackgroundExecutor
 from robot_core.security.permissions import Permission
 from scripts import check_ai_talk_readiness as readiness
 
@@ -122,8 +123,11 @@ class SessionCommandTests(unittest.TestCase):
         storage = Mock()
         storage.get_value.return_value = {}
         self.send = Mock(return_value="receipt")
+        background_executor = BackgroundExecutor()
+        self.addCleanup(background_executor.shutdown)
         context = SimpleNamespace(
             storage=storage, reply=SimpleNamespace(send_message_once=self.send), Permission=Permission,
+            background_executor=background_executor,
             bot=SimpleNamespace(
                 permission_service=SimpleNamespace(
                     has_permission=lambda permission, user: permission != Permission.owner or user == "1",

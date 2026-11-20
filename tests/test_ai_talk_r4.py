@@ -53,7 +53,6 @@ class ImageGenerationTests(unittest.TestCase):
     def setUp(self):
         fixtures.AiTalkFoundationTests.setUp(self)
         save_settings(self.storage, {"image_generation_enabled": True, "image_input_providers": ["ds", "luna"]})
-        self.workers = []
         self.upstream_calls = []
         self.output = fixtures.image_bytes("blue")
         self.config_patch = patch.object(generation.image_config, "get_settings", return_value=(
@@ -65,13 +64,9 @@ class ImageGenerationTests(unittest.TestCase):
         self.gpt = ImageCommandController(self.context, image_store=self.images)
 
     def tearDown(self):
-        for event in self.release_events:
-            event.set()
-        for worker in self.workers:
-            worker.join(5)
+        fixtures.AiTalkFoundationTests.tearDown(self)
         self.upstream_patch.stop()
         self.config_patch.stop()
-        fixtures.AiTalkFoundationTests.tearDown(self)
 
     def generated(self, **kwargs):
         self.upstream_calls.append({
@@ -91,12 +86,10 @@ class ImageGenerationTests(unittest.TestCase):
         self.stream.side_effect = respond
 
     def run_gpt(self, msg):
-        worker = self.gpt.handle(msg)
-        if worker is not None:
-            self.workers.append(worker)
-            worker.join(10)
-            self.assertFalse(worker.is_alive())
-        return worker
+        future = self.gpt.handle(msg)
+        if future is not None:
+            future.result(timeout=10)
+        return future
 
     def operations(self, user="101"):
         rows = self.storage._conn.execute(
@@ -266,6 +259,29 @@ class ImageGenerationTests(unittest.TestCase):
         self.assertEqual(self.reply.sent[-1][1], "20")
         self.assertEqual(self.storage.repositories.ai_run.get(lease.run_id)["source"]["location_id"], "10")
 
+    def test_full_background_executor_rejects_generation_and_resends(self):
+        self.run_gpt(fixtures.message("#gpt 画太阳", mid="saved-image"))
+        saved = self.operations()
+        with patch.object(self.background_executor, "submit", return_value=None) as submit:
+            for index, (handle, command) in enumerate((
+                (self.gpt.handle, "#gptgif 画太阳"),
+                (self.gpt.handle, "#gpt 重发"),
+                (self.start, "#luna 重发图片"),
+            )):
+                with self.subTest(command=command):
+                    msg = fixtures.message(command, mid=f"executor-full-{index}")
+                    self.assertIsNone(handle(msg))
+                    self.assertIn("当前生图请求较多", repr(self.reply.sent[-1]))
+                    row = self.storage._conn.execute(
+                        "SELECT status, send_status, error_code FROM ai_runs WHERE source_key=?",
+                        (MessageSource.from_message(msg).event_key,),
+                    ).fetchone()
+                    self.assertEqual(tuple(row), ("failed", "skipped", "image_capacity"))
+            self.assertEqual(submit.call_count, 3)
+        self.assertEqual(self.operations(), saved)
+        self.assertEqual(self.upstream.call_count, 1)
+        self.assertEqual(self.storage.get_counter("gpt_image", "101"), 1)
+
     def test_gpt_reads_tui_counter_updates_without_recreating_controller(self):
         crud = TerminalTableCrudService(storage=self.storage, schema=TerminalTableSchemaGuard())
         row = {"namespace": "gpt_image", "subject_id": "101"}
@@ -320,9 +336,12 @@ class ImageGenerationTests(unittest.TestCase):
         self.assertEqual(self.operations()[0]["send_status"], "sent")
         self.assertEqual(self.upstream.call_count, 1)
         self.assertEqual(self.storage.get_counter("gpt_image", "101"), 1)
+        saved_image = next(part for part in self.reply.sent[-1][2] if isinstance(part, tuple) and part[0] == "image")
         before = self.stream.call_count
         self.start(fixtures.message("#luna 重发图片", mid="ai-resend", group="20"))
-        self.wait_for(lambda: self.reply.sent[-1][1] == "20" and any(part[0] == "image" for part in self.reply.sent[-1][2] if isinstance(part, tuple)))
+        self.wait_for(lambda: self.reply.sent[-1][1] == "20" and saved_image in self.reply.sent[-1][2])
+        self.assertEqual(self.upstream.call_count, 1)
+        self.assertEqual(self.storage.get_counter("gpt_image", "101"), 1)
         self.assertEqual(self.stream.call_count, before)
         self.assertEqual(state.snapshot("101")["cnt"], 0)
 

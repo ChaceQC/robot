@@ -8,7 +8,7 @@ from plugins.scheduler.services.task_scheduler import TaskScheduler
 
 
 def setup(context) -> Callable[[], None]:
-    tasks = TaskScheduler(context.storage, context.reply)
+    tasks = TaskScheduler(context.storage, context.reply, context.background_executor)
     tasks.load_tasks()
     scheduler.register(context, SchedulerController(tasks, context.reply))
     admin = context.bot.scheduler_admin

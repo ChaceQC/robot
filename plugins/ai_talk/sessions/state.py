@@ -142,14 +142,6 @@ def save_user_state(user_id: str, *, count_delta: int | None = 0) -> None:
     storage.save_ai_session(str(user_id), ai_message[str(user_id)], count_delta=count_delta)
 
 
-def init_user_state_if_needed(user_id: str) -> None:
-    user_id = str(user_id)
-    with _slot(user_id).lock:
-        if user_id not in ai_message:
-            ai_message[user_id] = default_user_state()
-            save_user_state(user_id)
-
-
 def get_count(user_id: str) -> int:
     return storage.repositories.ai_session.get_count(str(user_id))
 

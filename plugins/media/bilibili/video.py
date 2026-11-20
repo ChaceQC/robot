@@ -25,11 +25,12 @@ from plugins.media.shared.video_utils import (
     is_bilibili_url,
     should_send_video_as_file,
 )
+from robot_core.foundation.exceptions import CaptExceptions
 from robot_core.foundation.types import Type
 from robot_core.observability.logger import get_logger
-from robot_core.persistence.storage import get_storage
-from robot_napcat.api.utils import reply
+from robot_core.plugins.runtime.context import PluginContext
 from robot_napcat.message import Message
+from robot_napcat.reply import Reply
 
 
 log = get_logger("plugin.media.bilibili")
@@ -44,15 +45,22 @@ def _get_bilibili_session() -> requests.Session:
     return session
 
 
-def handle(msg: Message) -> None:
-    if not msg.is_group:
-        return
-    if msg.group_id not in get_storage().feature_items("bilibili_group"):
-        return
-    if msg.message_len != 1 or msg.messages[0]["type"] != Type.Msg.text:
+def submit_video(context: PluginContext, msg: Message, url_text: str) -> None:
+    group_id = msg.group_id
+    if not msg.is_group or group_id is None or group_id not in context.storage.feature_items("bilibili_group"):
         return
 
-    url_text = str(msg.messages[0]["data"].get("text") or "")
+    future = context.background_executor.submit(
+        _download_and_send, context.reply, group_id, msg.self_id, url_text,
+    )
+    if future is None:
+        context.reply.send_message_once(
+            [(Type.Msg.text, "B 站视频解析任务较多，请稍后再试。")],
+            group_id=group_id,
+        )
+
+
+def _download_and_send(reply: Reply, group_id: str, self_id: str, url_text: str) -> None:
     video_file: Path | None = None
     started = time.perf_counter()
     completed = False
@@ -63,9 +71,7 @@ def handle(msg: Message) -> None:
         "reused" if session_reused else "created",
     )
     try:
-        url_type = is_bilibili_url(url_text)
         resolve_started = time.perf_counter()
-        log.info("bilibili_stage=url_resolve_start url_type=%s", url_type)
         resolved_url = _resolve_video_url(url_text, session=session)
         bvid = get_bv(resolved_url)
         log.info(
@@ -142,7 +148,9 @@ def handle(msg: Message) -> None:
             send_started = time.perf_counter()
             log.info("bilibili_stage=send_start bvid=%s", bvid)
             _send_video_result(
-                msg,
+                reply,
+                group_id,
+                self_id,
                 video=video,
                 video_url=canonical_url,
                 media_message=media_message,
@@ -155,13 +163,13 @@ def handle(msg: Message) -> None:
             completed = True
     except BilibiliCookieError as exc:
         log.warning("B 站 Cookie 不可用 bvid_url=%s error=%s", url_text, exc)
-        _send_error(msg, str(exc))
+        _send_error(reply, group_id, str(exc))
     except (BilibiliError, requests.RequestException) as exc:
         log.warning("B 站视频解析失败 bvid_url=%s error=%s", url_text, exc)
-        _send_error(msg, str(exc))
+        _send_error(reply, group_id, str(exc))
     except Exception:
         log.exception("B 站视频解析发生未预期异常 bvid_url=%s", url_text)
-        _send_error(msg, "发生未预期异常，请查看日志")
+        _send_error(reply, group_id, "发生未预期异常，请查看日志")
     finally:
         if video_file is not None:
             try:
@@ -181,6 +189,7 @@ def _resolve_video_url(
     session: requests.Session | None = None,
 ) -> str:
     url_type = is_bilibili_url(text)
+    log.info("bilibili_stage=url_resolve_start url_type=%s", url_type)
     if url_type == 1:
         return get_long_url(text, session=session)
     if url_type == 2:
@@ -189,7 +198,9 @@ def _resolve_video_url(
 
 
 def _send_video_result(
-    msg: Message,
+    reply: Reply,
+    group_id: str,
+    self_id: str,
     *,
     video: BilibiliVideo,
     video_url: str,
@@ -197,7 +208,7 @@ def _send_video_result(
 ) -> None:
     info = video.info
     all_msgs: list[tuple[str, Any]] = [
-        (Type.Msg.at, msg.self_id),
+        (Type.Msg.at, self_id),
         (Type.Msg.text, _format_video_info(video, video_url)),
     ]
 
@@ -205,20 +216,20 @@ def _send_video_result(
     if video_pic:
         all_msgs.extend(
             [
-                (Type.Msg.at, msg.self_id),
+                (Type.Msg.at, self_id),
                 (Type.Msg.image, video_pic),
             ]
         )
     all_msgs.extend(
         [
-            (Type.Msg.at, msg.self_id),
+            (Type.Msg.at, self_id),
             media_message,
         ]
     )
 
     forward_nodes: list[dict[str, Any]] = []
     reply.set_message(all_msgs, forward_nodes)
-    reply.send_group_msg(group_id=msg.group_id, messages=[(Type.Msg.node, forward_nodes)])
+    reply.send_group_msg(group_id=group_id, messages=[(Type.Msg.node, forward_nodes)])
 
 
 def _format_video_info(video: BilibiliVideo, video_url: str) -> str:
@@ -262,14 +273,21 @@ def _normalize_bilibili_asset_url(value: Any) -> str:
     return url
 
 
-def _send_error(msg: Message, detail: str) -> None:
-    reply.send_group_msg(
-        group_id=msg.group_id,
-        messages=[(Type.Msg.text, f"B 站视频解析失败：{detail}")],
-    )
+def _send_error(reply: Reply, group_id: str, detail: str) -> None:
+    try:
+        reply.send_group_msg(
+            group_id=group_id,
+            messages=[(Type.Msg.text, f"B 站视频解析失败：{detail}")],
+        )
+    except CaptExceptions as exc:
+        log.warning("B 站视频解析失败提示未投递 group_id=%s error_code=%s", group_id, exc.ep_code)
 
 
-def register(context):
+def register(context: PluginContext) -> None:
+    def handle(msg: Message) -> None:
+        if msg.message_len == 1 and msg.messages[0]["type"] == Type.Msg.text:
+            submit_video(context, msg, str(msg.messages[0]["data"].get("text") or ""))
+
     context.command(
         context.CmdType.re,
         handle,

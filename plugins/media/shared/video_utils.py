@@ -213,12 +213,17 @@ def parse_cq_json_to_dict(cq_string: str) -> dict | None:
         return None
 
 
-def is_bilibili_json(raw_msg: str) -> int | None:
+def get_bilibili_share_url(raw_msg: str) -> str:
     try:
         raw_data = parse_cq_json_to_dict(raw_msg) or {}
-        url = raw_data.get("meta", {}).get("detail_1", {}).get("qqdocurl", "")
+        meta = raw_data.get("meta", {})
+        url = meta.get("detail_1", {}).get("qqdocurl", "")
         if not url:
-            url = raw_data.get("meta", {}).get("news", {}).get("jumpUrl", "")
-        return is_bilibili_url(url)
-    except Exception:
-        return None
+            url = meta.get("news", {}).get("jumpUrl", "")
+    except AttributeError:
+        return ""
+    return url if isinstance(url, str) else ""
+
+
+def is_bilibili_json(raw_msg: str) -> int:
+    return is_bilibili_url(get_bilibili_share_url(raw_msg))

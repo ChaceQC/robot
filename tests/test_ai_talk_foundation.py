@@ -18,6 +18,7 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
+from robot_core.application.background import BackgroundExecutor
 from robot_core.commands.models import CmdType
 from robot_core.commands.router import CommandRouter
 from robot_core.persistence.storage import SQLiteStorage
@@ -28,7 +29,7 @@ from robot_napcat.message import Message
 from robot_napcat.message_parts.builder import MessageBuilder
 from robot_napcat.reply_parts.planner import MessageSendPlanner
 from robot_napcat.reply_parts.sending import NapCatMessageSenderMixin
-from plugins._shared.ai_media.image_inputs import ImageInputError, materialize_image, read_image_bytes
+from plugins._shared.ai_media.image_inputs import ImageInputError, read_image_bytes
 from plugins._shared.ai_media.images import ImageStore, validate_image
 from plugins._shared.ai_media.sending import MessageSender, ReplyTarget
 from plugins.ai_talk.features.ai_talk import TalkController
@@ -117,6 +118,7 @@ class AiTalkFoundationTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="robot-ai-r1-")
         self.root = Path(self.temporary.name)
         self.storage = SQLiteStorage(self.root / "bot.db")
+        self.background_executor = BackgroundExecutor()
         self.reply = FakeReply()
         self.denied = set()
         self.permissions = SimpleNamespace(
@@ -125,7 +127,7 @@ class AiTalkFoundationTests(unittest.TestCase):
         )
         self.router = CommandRouter(self.permissions)
         bot = SimpleNamespace(
-            storage=self.storage, reply=self.reply,
+            storage=self.storage, reply=self.reply, background_executor=self.background_executor,
             command_router=self.router, permission_service=self.permissions,
         )
         plugin_root = Path("plugins/ai_talk")
@@ -151,6 +153,7 @@ class AiTalkFoundationTests(unittest.TestCase):
         for lease in self.leases:
             lease.cancel_event.set()
             lease.finished.wait(5)
+        self.background_executor.shutdown()
         self.stream_patch.stop()
         self.client_patch.stop()
         self.storage.close()
@@ -570,6 +573,18 @@ class AiTalkFoundationTests(unittest.TestCase):
         self.assertEqual(state.snapshot("202")["cnt"], 0)
         release.set()
         self.assertTrue(lease.finished.wait(5))
+
+        incoming = message("#ds pool refusal", user="202", mid="pool-refusal")
+        with patch.object(self.background_executor, "submit", return_value=None):
+            self.assertIsNone(self.start(incoming))
+        rejected = self.storage._conn.execute(
+            "SELECT status, send_status, error_code FROM ai_runs WHERE source_key = ?",
+            (MessageSource.from_message(incoming).event_key,),
+        ).fetchone()
+        self.assertEqual(tuple(rejected), ("failed", "skipped", "capacity"))
+        self.assertIn("本次未扣次数", repr(self.reply.sent[-1]))
+        self.assertEqual(state.snapshot("202")["cnt"], 0)
+
         self.stream.side_effect = RuntimeError("sensitive-provider-error-value")
         failed = self.run_message(message("#ds fail", user="202", mid="failed"))
         self.assertFalse(state.is_current(failed))
@@ -765,11 +780,10 @@ class AiTalkFoundationTests(unittest.TestCase):
         finally:
             upgraded.close()
 
-    def test_shared_gpt_image_materializer_keeps_all_input_bytes(self):
+    def test_shared_image_reader_preserves_input_bytes(self):
         red, blue = image_bytes(), image_bytes("blue")
-        paths = [materialize_image(self.reply, image_segment(payload), self.root, index)
-                 for index, payload in enumerate((red, blue), 1)]
-        self.assertEqual([path.read_bytes() for path in paths], [red, blue])
+        contents = [read_image_bytes(self.reply, image_segment(payload)) for payload in (red, blue)]
+        self.assertEqual(contents, [red, blue])
 
 
 class StreamCancellationTests(unittest.TestCase):

@@ -14,7 +14,7 @@
 | [AI 插件声明](../plugins/ai_talk/plugin.json) | 补充实际使用的 `requests` 依赖，更新图文、生成编辑和重发说明 |
 | [图片插件声明](../plugins/gpt_image/plugin.json) | 增加 `PIL` / `pillow` 的模块与包映射，覆盖生成结果验证所需依赖，更新共享额度与重发说明 |
 | [README](../README.md) | 补齐 `pyproject.toml` 已声明但原本缺失的入口文档，链接启动方式、使用说明和验收记录 |
-| [主计划](ai_talk_execution_plan.md)、[根进度](../agent.md) | 同步 R5 本地交付、真实阻塞和剩余验收项 |
+| [主计划](ai_talk_execution_plan.md) | 同步 R5 本地交付、真实阻塞和剩余验收项 |
 
 本轮保留 R1—R4 的业务实现、QQ 号主键、Responses 适配和现有图片上游。Python 仍为 3.13，图片默认模型仍为 `gpt-image-2.5`；项目已经声明相关依赖，本轮无需变更 `pyproject.toml` 或 `uv.lock`。
 

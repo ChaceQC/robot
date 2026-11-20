@@ -24,6 +24,7 @@ class PluginContext:
         self.Type = Type
         self.reply = bot.reply
         self.storage = bot.storage
+        self.background_executor = bot.background_executor
         self.logger = logger.get_logger(f"plugin.{plugin.name}")
         self.startup_callbacks: list[Callable[[], None]] = []
 

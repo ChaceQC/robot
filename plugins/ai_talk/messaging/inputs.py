@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import cache
 from typing import Any, Callable
 
 from robot_core.events.replies import MessageReplyResolver
 from robot_napcat.message import Message
+from plugins._shared.ai_media.message_source import MessageSource, segment_data
 from plugins.ai_talk.settings.runtime import TalkSettings
 
 
@@ -26,60 +26,6 @@ USER_BODY_PREFIX = "[当前用户正文]\n"
 
 class InputError(ValueError):
     pass
-
-
-def _data(segment: Any) -> dict[str, Any]:
-    if not isinstance(segment, dict):
-        return {}
-    data = segment.get("data")
-    return data if isinstance(data, dict) else {}
-
-
-@dataclass(frozen=True, slots=True)
-class MessageSource:
-    self_id: str
-    message_type: str
-    location_id: str
-    message_id: str
-    message_time: int | None
-    event_digest: str = ""
-
-    @classmethod
-    def from_message(cls, msg: Any) -> MessageSource:
-        message_id = str(msg.message_id or "")
-        digest = ""
-        if not message_id:
-            # 不把引用解析的内部字段算入来源键；同一事件的重复投递可能没有这些字段。
-            segments = [
-                {"type": segment.get("type"), "data": {
-                    key: value for key, value in _data(segment).items()
-                    if not key.startswith("_")
-                }}
-                for segment in msg.messages if isinstance(segment, dict)
-            ]
-            encoded = json.dumps(
-                [str(msg.user_id), msg.time, segments],
-                ensure_ascii=False, sort_keys=True, separators=(",", ":"),
-            ).encode("utf-8")
-            digest = hashlib.sha256(encoded).hexdigest()
-        return cls(
-            self_id=str(msg.self_id),
-            message_type="group" if msg.is_group else "private",
-            location_id=str(msg.group_id if msg.is_group else msg.user_id),
-            message_id=message_id,
-            message_time=msg.time,
-            event_digest=digest,
-        )
-
-    def record(self) -> dict[str, Any]:
-        return asdict(self)
-
-    @property
-    def event_key(self) -> str:
-        return json.dumps(
-            [self.self_id, self.message_type, self.location_id, self.message_id or self.event_digest],
-            ensure_ascii=False, separators=(",", ":"),
-        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,11 +62,11 @@ def prepare_talk(
             continue
         kind = segment.get("type")
         if kind == "text":
-            text_parts.append(str(_data(segment).get("text", "")))
+            text_parts.append(str(segment_data(segment).get("text", "")))
         elif kind == "at":
-            mentions_self = mentions_self or str(_data(segment).get("qq")) == str(msg.self_id)
+            mentions_self = mentions_self or str(segment_data(segment).get("qq")) == str(msg.self_id)
         elif kind == "reply":
-            message_id = str(_data(segment).get("id") or "")
+            message_id = str(segment_data(segment).get("id") or "")
             if message_id:
                 reply_ids.append(message_id)
     text = "".join(text_parts)
@@ -230,7 +176,7 @@ def normalize_input(
         if not isinstance(segment, dict):
             continue
         kind = segment.get("type")
-        data = _data(segment)
+        data = segment_data(segment)
         if kind == "text":
             text = str(data.get("text", ""))
             cut = min(remaining_prefix, len(text))
@@ -282,7 +228,7 @@ def normalize_input(
                 if not isinstance(item, dict):
                     continue
                 item_kind = item.get("type")
-                item_data = _data(item)
+                item_data = segment_data(item)
                 if item_kind == "published_image" and use_published:
                     if len(images) >= settings.max_images:
                         raise InputError(f"本轮最多提供 {settings.max_images} 张图片（含引用图片）。")

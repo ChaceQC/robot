@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from robot_core.application.background import BackgroundExecutor
 from robot_core.application.services import BotPluginCoordinator
 from robot_core.commands.pipeline import CommandHandlerExecutionStep, CommandMatchStep, CommandPipeline, MessageStatsStep
 from robot_core.commands.router import CommandRouter
@@ -28,6 +29,7 @@ class BotBaseServices:
     config: Config
     storage: SQLiteStorage
     reply: Reply
+    background_executor: BackgroundExecutor
     display_names: MessageDisplayNameResolver
     reply_resolver: MessageReplyResolver
     email_notifier: EmailNotifier
@@ -74,6 +76,7 @@ class BotServiceFactory:
             config=config,
             storage=storage,
             reply=reply,
+            background_executor=BackgroundExecutor(),
             display_names=display_names,
             reply_resolver=reply_resolver,
             email_notifier=email_notifier,

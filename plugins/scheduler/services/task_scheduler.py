@@ -5,6 +5,7 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import time as ClockTime
+from typing import TYPE_CHECKING
 
 from plugins.scheduler.services.delivery import SchedulerDelivery
 from plugins.scheduler.services.task_models import ScheduledTask, TaskStatus, TaskType
@@ -13,24 +14,25 @@ from plugins.scheduler.services.task_presenter import TaskSummary, format_task_d
 from robot_core.persistence.storage import SQLiteStorage
 from robot_napcat.reply import Reply
 
+if TYPE_CHECKING:
+    from robot_core.application.background import BackgroundExecutor
+
 
 class TaskScheduler:
-    def __init__(self, storage: SQLiteStorage, reply: Reply) -> None:
+    def __init__(self, storage: SQLiteStorage, reply: Reply, executor: BackgroundExecutor) -> None:
         self.scheduler = sched.scheduler(time.time, time.sleep)
         self.tasks: dict[int, ScheduledTask] = {}
         self.next_id = 1
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
+        self._executor = executor
+        self._running_task: ScheduledTask | None = None
         self.thread: threading.Thread | None = None
         delivery = SchedulerDelivery(reply)
         self.function_registry: dict[str, Callable] = {
             func.__name__: func for func in (delivery.to_user, delivery.to_group, delivery.to_users, delivery.to_groups)
         }
         self.state_store = SchedulerStateStore(storage)
-
-    def register_function(self, func: Callable) -> None:
-        with self._lock:
-            self.function_registry[func.__name__] = func
 
     def add_interval_task(
         self, function: str | Callable, args: tuple = (), kwargs: dict | None = None,
@@ -76,11 +78,10 @@ class TaskScheduler:
             task_id = self.next_id
             task = ScheduledTask(
                 task_id, task_type, function, args, kwargs, interval_seconds, count, daily_time, weekly_day, weekly_time,
-                lock=self._lock,
             )
             self.next_id += 1
             self.tasks[task_id] = task
-            task.schedule(self.scheduler, self._stop_event)
+            self._schedule(task)
             self.save_tasks()
             return task_id
 
@@ -92,7 +93,7 @@ class TaskScheduler:
             if task is None:
                 return False
             task.status = TaskStatus.COMPLETED
-            task.cancel_event(self.scheduler)
+            self._cancel_event(task)
             self.save_tasks()
             return True
 
@@ -102,7 +103,7 @@ class TaskScheduler:
             if self._stop_event.is_set() or task is None or task.status != TaskStatus.ACTIVE:
                 return False
             task.status = TaskStatus.PAUSED
-            task.cancel_event(self.scheduler)
+            self._cancel_event(task)
             self.save_tasks()
             return True
 
@@ -113,7 +114,7 @@ class TaskScheduler:
                 return False
             task.status = TaskStatus.ACTIVE
             task.calculate_next_run()
-            task.schedule(self.scheduler, self._stop_event)
+            self._schedule(task)
             self.save_tasks()
             return True
 
@@ -125,14 +126,67 @@ class TaskScheduler:
             self.save_tasks()
             return True
 
+    def _cancel_event(self, task: ScheduledTask) -> None:
+        event = task.event
+        task.event = None
+        if event is not None:
+            try:
+                self.scheduler.cancel(event)
+            except ValueError:
+                # The timer already popped the event. Clearing it still prevents delivery.
+                pass
+
+    def _schedule(self, task: ScheduledTask) -> None:
+        if task.status != TaskStatus.ACTIVE or self._running_task is task or self._stop_event.is_set():
+            return
+
+        def deliver() -> bool:
+            with self._lock:
+                if task.event is not event:
+                    return False
+                task.event = None
+            task.function(*task.args, **task.kwargs)
+            return True
+
+        def execute() -> None:
+            # Keep this event at the head of the due work until the executor accepts it.
+            while True:
+                with self._lock:
+                    if task.event is not event or self._stop_event.is_set():
+                        return
+                    future = self._executor.submit(deliver)
+                    if future is not None:
+                        self._running_task = task
+                        break
+                self._stop_event.wait(1)
+
+            try:
+                attempted = future.result()
+            except Exception as exc:
+                print(f"执行任务 {task.task_id} 时出错: {exc}")
+                attempted = True
+
+            with self._lock:
+                try:
+                    if attempted:
+                        task.executions += 1
+                        if task.count is not None and task.executions >= task.count:
+                            task.status = TaskStatus.COMPLETED
+                        elif task.status == TaskStatus.ACTIVE:
+                            task.calculate_next_run()
+                        self.save_tasks()
+                finally:
+                    self._running_task = None
+                    self._schedule(task)
+
+        event = self.scheduler.enterabs(task.next_run, 1, execute)
+        task.event = event
+
     def start(self) -> None:
         with self._lock:
             if self.thread is not None:
                 return
             self._stop_event.clear()
-            # The periodic save does not consume a business task ID.
-            saver = ScheduledTask(0, TaskType.INTERVAL, self.save_tasks, interval_seconds=10, lock=self._lock)
-            saver.schedule(self.scheduler, self._stop_event)
             self.thread = threading.Thread(target=self._run_scheduler, daemon=True)
             self.thread.start()
 
@@ -158,11 +212,11 @@ class TaskScheduler:
                 self.scheduler.cancel(event)
             self.save_tasks()
 
-    def save_tasks(self, filename=None) -> None:
+    def save_tasks(self) -> None:
         with self._lock:
             self.state_store.save(self.next_id, self.tasks)
 
-    def load_tasks(self, filename=None) -> None:
+    def load_tasks(self) -> None:
         with self._lock:
             tasks_data = self.state_store.load()
             if not tasks_data:
@@ -174,10 +228,9 @@ class TaskScheduler:
                 try:
                     if task_data["task_id"] == 0:
                         continue
-                    task = ScheduledTask.from_dict(task_data, self.function_registry, lock=self._lock)
+                    task = ScheduledTask.from_dict(task_data, self.function_registry)
                     self.tasks[task.task_id] = task
-                    if task.status == TaskStatus.ACTIVE:
-                        task.schedule(self.scheduler, self._stop_event)
+                    self._schedule(task)
                     if task.task_id >= self.next_id:
                         self.next_id = task.task_id + 1
                 except Exception as e:
@@ -193,14 +246,3 @@ class TaskScheduler:
     def show_detail(self, task_id: int):
         with self._lock:
             return format_task_detail(self.tasks, task_id)
-
-    def list_functions(self) -> None:
-        if not self.function_registry:
-            print("没有已注册的函数。")
-            return
-
-        print("\n已注册的函数:")
-        print("-" * 40)
-        for i, (name, func) in enumerate(self.function_registry.items(), 1):
-            print(f"{i}. {name}")
-        print()

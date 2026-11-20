@@ -29,6 +29,7 @@ class Bot:
         self.config = services.config
         self.storage = services.storage
         self.reply = services.reply
+        self.background_executor = services.background_executor
         self.scheduler_admin = SchedulerAdmin()
         self.email_notifier = services.email_notifier
         self.message_display_names = services.display_names
@@ -80,12 +81,16 @@ class Bot:
             if self._stopping.is_set():
                 return
             self._stopping.set()
+            self.background_executor.stop_accepting()
             self.websocket_runtime.stop_dispatch()
             try:
                 self.plugin_coordinator.shutdown()
-                self.websocket_runtime.drain_events()
             finally:
-                self.websocket_runtime.stop()
+                try:
+                    self.websocket_runtime.drain_events()
+                    self.background_executor.shutdown()
+                finally:
+                    self.websocket_runtime.stop()
 
     def shutdown(self) -> None:
         try:

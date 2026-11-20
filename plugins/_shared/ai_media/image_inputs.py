@@ -181,10 +181,3 @@ def read_image_bytes(
     check_cancelled()
     image_extension(content)
     return content
-
-
-def materialize_image(client: Any, segment: dict[str, Any], output_dir: Path, index: int) -> Path:
-    content = read_image_bytes(client, segment)
-    path = output_dir / f"input-{index}{image_extension(content)}"
-    path.write_bytes(content)
-    return path

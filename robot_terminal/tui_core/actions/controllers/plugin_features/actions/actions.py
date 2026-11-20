@@ -11,10 +11,10 @@ class PluginFeatureActions:
     table_name = "plugin_features"
 
     def __init__(self, db: DbManager) -> None:
-        self.db = db
+        self.plugin_admin = db.plugin_admin
 
     def toggle(self, row: dict[str, Any]) -> bool:
-        self.db.plugin_feature_enable(
+        self.plugin_admin.set_feature_enabled(
             str(row["plugin_name"]),
             str(row["feature_name"]),
             not bool(row["enabled"]),
@@ -22,9 +22,9 @@ class PluginFeatureActions:
         return True
 
     def reload(self, row: dict[str, Any]) -> bool:
-        self.db.plugin_feature_reload(str(row["plugin_name"]), str(row["feature_name"]))
+        self.plugin_admin.request_feature_reload(str(row["plugin_name"]), str(row["feature_name"]))
         return True
 
     def clear_reload(self, row: dict[str, Any]) -> bool:
-        self.db.plugin_feature_clear_reload(str(row["plugin_name"]), str(row["feature_name"]))
+        self.plugin_admin.clear_feature_reload(str(row["plugin_name"]), str(row["feature_name"]))
         return True

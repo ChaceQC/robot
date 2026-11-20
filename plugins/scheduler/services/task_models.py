@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import sched
-import threading
 import time
-from _thread import RLock
 from collections.abc import Callable
 from datetime import datetime, time as ClockTime, timedelta
 from enum import Enum
@@ -35,8 +33,6 @@ class ScheduledTask:
         daily_time: ClockTime | str | None = None,
         weekly_day: int | None = None,
         weekly_time: ClockTime | str | None = None,
-        *,
-        lock: RLock | None = None,
     ) -> None:
         self.task_id = task_id
         self.task_type = task_type
@@ -53,9 +49,6 @@ class ScheduledTask:
         self.executions = 0
         self.next_run: float | None = None
         self.event: sched.Event | None = None
-        self._running = False
-        self._lock = lock if lock is not None else RLock()
-
         self.calculate_next_run()
 
     def calculate_next_run(self) -> None:
@@ -85,45 +78,6 @@ class ScheduledTask:
             target_dt = datetime.combine(target_date, target_time)
             self.next_run = time.mktime(target_dt.timetuple())
 
-    def cancel_event(self, scheduler: sched.scheduler) -> None:
-        with self._lock:
-            event = self.event
-            self.event = None
-            if event is not None:
-                try:
-                    scheduler.cancel(event)
-                except ValueError:
-                    pass
-
-    def schedule(self, scheduler: sched.scheduler, stop_event: threading.Event | None = None) -> None:
-        def execute() -> None:
-            with self._lock:
-                # A popped event can be invalidated by pause or deletion.
-                if self.event is not event or (stop_event is not None and stop_event.is_set()):
-                    return
-                self.event = None
-                self._running = True
-
-            try:
-                self.function(*self.args, **self.kwargs)
-            except Exception as e:
-                print(f"执行任务 {self.task_id} 时出错: {e}")
-
-            with self._lock:
-                self._running = False
-                self.executions += 1
-                if self.count is not None and self.executions >= self.count:
-                    self.status = TaskStatus.COMPLETED
-                elif self.status == TaskStatus.ACTIVE:
-                    self.calculate_next_run()
-                    self.schedule(scheduler, stop_event)
-
-        with self._lock:
-            if self.status != TaskStatus.ACTIVE or self._running or (stop_event is not None and stop_event.is_set()):
-                return
-            event = scheduler.enterabs(self.next_run, 1, execute)
-            self.event = event
-
     def to_dict(self) -> dict[str, Any]:
         return {
             "task_id": self.task_id,
@@ -143,7 +97,7 @@ class ScheduledTask:
 
     @staticmethod
     def from_dict(
-        task_dict: dict[str, Any], function_registry: dict[str, Callable], *, lock: RLock | None = None
+        task_dict: dict[str, Any], function_registry: dict[str, Callable]
     ) -> ScheduledTask:
         function_name = task_dict["function_name"]
         if function_name not in function_registry:
@@ -160,7 +114,6 @@ class ScheduledTask:
             task_dict["daily_time"],
             task_dict["weekly_day"],
             task_dict["weekly_time"],
-            lock=lock,
         )
         task.status = TaskStatus(task_dict["status"])
         task.executions = task_dict["executions"]

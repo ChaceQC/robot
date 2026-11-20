@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import threading
 import time
+from concurrent.futures import Future
 from dataclasses import replace
 from typing import Any
 from uuid import uuid4
@@ -11,14 +12,16 @@ from robot_core.events.replies import MessageReplyResolver
 from robot_core.foundation.types import Type
 from robot_core.observability import logger
 from robot_napcat.message import Message
-from plugins._shared.ai_media.generation import GenerationError, GenerationService, WORKER_TOKEN
+from plugins._shared.ai_media.generation import (
+    IMAGE_CAPACITY_MESSAGE, WORKER_TOKEN, GenerationError, GenerationService,
+)
 from plugins._shared.ai_media.gif_images import cleanup_gifs
 from plugins._shared.ai_media.image_delivery import deliver_images
 from plugins._shared.ai_media.image_inputs import ImageInputError, MAX_EDIT_INPUTS, MAX_SOURCE_IMAGE_BYTES
 from plugins._shared.ai_media.images import ImageStore
+from plugins._shared.ai_media.message_source import MessageSource
 from plugins._shared.ai_media.sending import MessageSender, ReplyTarget
-from plugins.ai_talk.messaging.inputs import MessageSource
-from plugins.ai_talk.settings.runtime import read_settings
+from plugins._shared.ai_media.settings import read_image_settings
 
 
 def _message_text(msg: Message) -> str:
@@ -67,7 +70,7 @@ class ImageCommandController:
         except Exception as exc:
             logger.logger.warning("GPT Image 提示未投递 error_type=%s", type(exc).__name__)
 
-    def handle(self, msg: Message) -> threading.Thread | None:
+    def handle(self, msg: Message) -> Future[None] | None:
         match = re.fullmatch(r"\s*#(gptgif|gpt)(?:\s+(.*))?\s*", _message_text(msg), flags=re.IGNORECASE | re.DOTALL)
         if not match:
             return None
@@ -133,7 +136,7 @@ class ImageCommandController:
             self._notice(target, str(exc))
             return None
         settings = replace(
-            read_settings(self.storage), max_images=MAX_EDIT_INPUTS, max_image_bytes=MAX_SOURCE_IMAGE_BYTES,
+            read_image_settings(self.storage), max_images=MAX_EDIT_INPUTS, max_image_bytes=MAX_SOURCE_IMAGE_BYTES,
         )
         run_id = uuid4().hex
         if not self.runs.create(
@@ -142,16 +145,17 @@ class ImageCommandController:
         ):
             return None
         self.runs.update(run_id, checkpoint={"kind": "image_command", "worker_token": WORKER_TOKEN})
-        worker = threading.Thread(
-            target=self._run, args=(target, source, run_id, prompt, source_images, settings, resend, output_format),
-            name=f"gpt-image-{run_id[:8]}", daemon=True,
-        )
         try:
-            worker.start()
+            future = self.context.background_executor.submit(
+                self._run, target, source, run_id, prompt, source_images, settings, resend, output_format,
+            )
         except Exception:
             self.runs.update(run_id, status="failed", send_status="skipped", error_code="worker_unavailable")
             raise
-        return worker
+        if future is None:
+            self.runs.update(run_id, status="failed", send_status="skipped", error_code="image_capacity")
+            self._notice(target, IMAGE_CAPACITY_MESSAGE)
+        return future
 
     def _run(self, target, source, run_id, prompt, source_images, settings, resend, output_format) -> None:
         try:
@@ -207,10 +211,6 @@ class ImageCommandController:
                 text = str(exc) if isinstance(exc, (GenerationError, ImageInputError)) else "图片请求未完成，请稍后再试。"
             self._notice(target, text)
             logger.logger.warning("GPT Image 请求收尾 error_type=%s", type(exc).__name__)
-
-
-def handle(msg: Message, context: Any) -> threading.Thread | None:
-    return ImageCommandController(context).handle(msg)
 
 
 def register(context: Any) -> None:

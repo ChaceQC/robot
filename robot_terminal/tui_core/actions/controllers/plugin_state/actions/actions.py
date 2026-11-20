@@ -11,16 +11,16 @@ class PluginStateActions:
     table_name = "plugin_state"
 
     def __init__(self, db: DbManager) -> None:
-        self.db = db
+        self.plugin_admin = db.plugin_admin
 
     def toggle(self, row: dict[str, Any]) -> bool:
-        self.db.plugin_enable(str(row["name"]), not bool(row["enabled"]))
+        self.plugin_admin.set_enabled(str(row["name"]), not bool(row["enabled"]))
         return True
 
     def reload(self, row: dict[str, Any]) -> bool:
-        self.db.plugin_reload(str(row["name"]))
+        self.plugin_admin.request_reload(str(row["name"]))
         return True
 
     def clear_reload(self, row: dict[str, Any]) -> bool:
-        self.db.plugin_clear_reload(str(row["name"]))
+        self.plugin_admin.clear_reload(str(row["name"]))
         return True

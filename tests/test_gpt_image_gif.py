@@ -23,7 +23,6 @@ class GifCommandTests(unittest.TestCase):
     def setUp(self):
         fixtures.AiTalkFoundationTests.setUp(self)
         save_settings(self.storage, {"image_generation_enabled": True})
-        self.workers = []
         self.calls_to_upstream = []
         self.png = fixtures.image_bytes("blue")
         frames = [Image.new("RGB", (3, 2), color) for color in ("red", "green", "blue")]
@@ -39,11 +38,9 @@ class GifCommandTests(unittest.TestCase):
         self.gpt = gpt_image.ImageCommandController(self.context, image_store=self.images)
 
     def tearDown(self):
-        for worker in self.workers:
-            worker.join(5)
+        fixtures.AiTalkFoundationTests.tearDown(self)
         self.upstream_patch.stop()
         self.config_patch.stop()
-        fixtures.AiTalkFoundationTests.tearDown(self)
 
     def generated(self, **kwargs):
         self.calls_to_upstream.append({
@@ -55,12 +52,10 @@ class GifCommandTests(unittest.TestCase):
         return [base64.b64encode(content).decode("ascii")]
 
     def run_gpt(self, msg):
-        worker = self.gpt.handle(msg)
-        if worker is not None:
-            self.workers.append(worker)
-            worker.join(10)
-            self.assertFalse(worker.is_alive())
-        return worker
+        future = self.gpt.handle(msg)
+        if future is not None:
+            future.result(timeout=10)
+        return future
 
     def sent_image(self):
         parts = self.reply.sent[-1][2]
@@ -131,11 +126,9 @@ class GifCommandTests(unittest.TestCase):
                 matches = router.match(msg)
                 self.assertEqual(len(matches), 1)
                 with patch.object(self.images, "capture", wraps=self.images.capture) as capture:
-                    worker = matches[0].handler(msg)
-                    self.assertIsNotNone(worker)
-                    self.workers.append(worker)
-                    worker.join(10)
-                    self.assertFalse(worker.is_alive())
+                    future = matches[0].handler(msg)
+                    self.assertIsNotNone(future)
+                    future.result(timeout=10)
                 self.assertEqual(self.calls_to_upstream[-1], {
                     "prompt": "美化 保留细节", "model": "gpt-image-2.5", "size": "auto",
                     "output_format": output_format, "inputs": images,

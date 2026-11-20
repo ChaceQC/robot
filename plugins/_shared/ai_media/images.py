@@ -11,15 +11,13 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import Any, Callable
 from uuid import uuid4
 
 from robot_core.foundation.paths import DATA_DIR
 
 from .image_inputs import ImageInputError, image_extension, read_image_bytes
-
-if TYPE_CHECKING:
-    from plugins.ai_talk.settings.runtime import TalkSettings
+from .settings import ImageSettings
 
 
 PROCESSING_VERSION = "validated-source-v1"
@@ -53,7 +51,7 @@ except Exception:
 """
 
 
-def validate_image(content: bytes, settings: TalkSettings) -> dict[str, Any]:
+def validate_image(content: bytes, settings: ImageSettings) -> dict[str, Any]:
     if importlib.util.find_spec("PIL") is None:
         raise ImageInputError("图片处理依赖 Pillow 未安装；文字聊天仍可使用。")
     try:
@@ -93,7 +91,7 @@ class ImageStore:
         return path
 
     @staticmethod
-    def _check_limits(record: dict[str, Any], settings: TalkSettings) -> None:
+    def _check_limits(record: dict[str, Any], settings: ImageSettings) -> None:
         if record["byte_size"] > settings.max_image_bytes:
             raise ImageInputError("历史图片超过当前体积上限，请调整设置或重新提供较小图片。")
         if record["width"] * record["height"] > settings.max_image_pixels:
@@ -101,7 +99,7 @@ class ImageStore:
 
     def capture(
         self, user_id: str, segment: dict[str, Any], source: dict[str, Any],
-        run_id: str, settings: TalkSettings, check_cancelled: Callable[[], None],
+        run_id: str, settings: ImageSettings, check_cancelled: Callable[[], None],
     ) -> str:
         content = read_image_bytes(
             self.reply, segment, max_bytes=settings.max_image_bytes, check_cancelled=check_cancelled,
@@ -110,7 +108,7 @@ class ImageStore:
 
     def capture_bytes(
         self, user_id: str, content: bytes, source: dict[str, Any], run_id: str,
-        settings: TalkSettings, check_cancelled: Callable[[], None],
+        settings: ImageSettings, check_cancelled: Callable[[], None],
     ) -> str:
         if not content or len(content) > settings.max_image_bytes:
             raise ImageInputError("图片为空或超过当前体积上限。")
@@ -161,7 +159,7 @@ class ImageStore:
         return content
 
     def load_bytes(
-        self, image_id: str, user_id: str, run_id: str, settings: TalkSettings,
+        self, image_id: str, user_id: str, run_id: str, settings: ImageSettings,
         check_cancelled: Callable[[], None],
     ) -> tuple[dict[str, Any], bytes]:
         check_cancelled()
@@ -214,7 +212,7 @@ class ImageStore:
         return record, content
 
     def resolve(
-        self, image_id: str, user_id: str, run_id: str, settings: TalkSettings,
+        self, image_id: str, user_id: str, run_id: str, settings: ImageSettings,
         check_cancelled: Callable[[], None],
     ) -> dict[str, Any]:
         record, content = self.load_bytes(image_id, user_id, run_id, settings, check_cancelled)
@@ -225,7 +223,7 @@ class ImageStore:
 
     def import_published(
         self, image_id: str, user_id: str, source: dict[str, Any], run_id: str,
-        settings: TalkSettings, check_cancelled: Callable[[], None],
+        settings: ImageSettings, check_cancelled: Callable[[], None],
     ) -> str:
         # 只允许当前真实引用中已确认投递的图片；不能由模型给出他人的 QQ 号扩大访问。
         published = self.storage.repositories.ai_run.find_reply(source, source.get("message_id", ""))
@@ -244,7 +242,7 @@ class ImageStore:
                 **source, "message_id": message_id, "generated_index": index, "kind": "generated",
             })
 
-    def cleanup(self, settings: TalkSettings, *, now: float | None = None, force: bool = False) -> None:
+    def cleanup(self, settings: ImageSettings, *, now: float | None = None, force: bool = False) -> None:
         current = time.time() if now is None else now
         with self._lock:
             if not force and current - self._last_cleanup < 3600:

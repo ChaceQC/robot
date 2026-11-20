@@ -18,6 +18,7 @@ from .image_inputs import ImageInputError, image_extension, read_image_bytes
 
 
 WORKER_TOKEN = uuid4().hex
+IMAGE_CAPACITY_MESSAGE = "当前生图请求较多，请稍后再试；本次没有调用生图服务。"
 IMAGE_RESULT_MISSING = "没有可用的已生成图片，请先生成图片。"
 
 
@@ -44,7 +45,7 @@ class GeneratedImages:
 
 _MESSAGES = {
     "image_busy": "你的上一张图片仍在生成，请等待结果；停止对话不会重复启动尚未结束的生图请求。",
-    "image_capacity": "当前生图请求较多，请稍后再试；本次没有调用生图服务。",
+    "image_capacity": IMAGE_CAPACITY_MESSAGE,
     "image_quota": "你的生图次数已达上限；已有结果仍可重发，不再扣次。",
     "generation_unknown": "上游生成结果未知，没有自动重试。请先等待；确认需要重新生成时再明确提出。",
 }

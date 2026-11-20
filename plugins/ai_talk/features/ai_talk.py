@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import threading
 from typing import Any
 from uuid import uuid4
 
 from robot_core.events.replies import MessageReplyResolver
 from robot_core.observability import logger
 from robot_napcat.message import Message
-from plugins._shared.ai_media.generation import GenerationError, GenerationService
+from plugins._shared.ai_media.generation import IMAGE_CAPACITY_MESSAGE, GenerationError, GenerationService
 from plugins._shared.ai_media.image_delivery import deliver_images
 from plugins._shared.ai_media.image_inputs import ImageInputError
 from plugins._shared.ai_media.images import ImageStore
@@ -94,7 +93,6 @@ class TalkController:
             return None
 
         lease: state.SessionLease | None = None
-        reserved = False
         try:
             value = normalize_input(msg, prepared, self.reply_resolver)
             lease, refusal = state.begin(target.user_id, run_id, limit=MAX_AI_TALK, exempt=self._owner(target.user_id))
@@ -105,19 +103,17 @@ class TalkController:
                 )
                 self._notice(target, text)
                 return None
-            reserved = state.reserve_capacity(lease, settings.max_active_requests)
-            if not reserved:
-                self.runs.update(run_id, status="failed", send_status="skipped", error_code="capacity")
-                self._notice(target, "当前对话请求较多，请稍后重试；本次未扣次数。", lease)
-                state.finish(lease)
-                return None
-            worker = threading.Thread(
-                target=SingleTurnExecutor(self.storage, self.images, self.sender).run,
-                args=(value, target, lease, settings),
-                name=f"ai-talk-{run_id[:8]}", daemon=True,
-            )
-            worker.start()
-            return lease
+            if state.reserve_capacity(lease, settings.max_active_requests):
+                future = self.context.background_executor.submit(
+                    SingleTurnExecutor(self.storage, self.images, self.sender).run,
+                    value, target, lease, settings, cancel_event=lease.cancel_event,
+                )
+                if future is not None:
+                    return lease
+            self.runs.update(run_id, status="failed", send_status="skipped", error_code="capacity")
+            self._notice(target, "当前对话请求较多，请稍后重试；本次未扣次数。", lease)
+            state.finish(lease)
+            return None
         except Exception as exc:
             try:
                 self.runs.update(run_id, status="failed", send_status="skipped", error_code=type(exc).__name__)
@@ -147,10 +143,9 @@ class TalkController:
             elif name == "查看历史对话":
                 commands.show_history(target, self.sender)
             elif name == "重发图片":
-                threading.Thread(
-                    target=self._resend_images, args=(target, run_id, prepared.settings),
-                    name=f"ai-image-resend-{run_id[:8]}", daemon=True,
-                ).start()
+                if self.context.background_executor.submit(self._resend_images, target, run_id, prepared.settings) is None:
+                    self.runs.update(run_id, status="failed", send_status="skipped", error_code="image_capacity")
+                    self._notice(target, IMAGE_CAPACITY_MESSAGE)
                 return
             else:
                 stopped = state.cancel(target.user_id)

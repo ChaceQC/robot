@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 import unittest
 from contextlib import asynccontextmanager, closing
@@ -19,6 +20,7 @@ from robot_core.persistence.storage import SQLiteStorage
 from robot_core.plugins.discovery.service import PluginDiscoveryService
 from robot_core.websocket.runtime import WebSocketRuntime
 from robot_napcat.api.client import NapCatClient
+from robot_napcat.reply import Reply
 from tests.fixtures.scheduler_legacy_snapshot import LEGACY_SCHEDULER_SNAPSHOT
 
 
@@ -46,14 +48,33 @@ class ArchitectureA02ForegroundTests(unittest.TestCase):
         self.enterContext(patch.object(task_models, "time", scheduler_time))
         self.enterContext(patch.object(task_scheduler, "time", scheduler_time))
 
+        receipts = []
+        send_private_msg = Reply.send_private_msg
+
+        def record_delivery(reply, user_id, messages):
+            receipt = send_private_msg(reply, user_id, messages)
+            if user_id == "101":
+                receipts.append(receipt)
+            return receipt
+
+        self.enterContext(patch.object(Reply, "send_private_msg", record_delivery))
+
         # Capture the application's stop callback while running the actual WebSocket runtime.
         run = WebSocketRuntime.run
         stop = None
+        stopping = threading.Event()
 
         def run_runtime(runtime, stop_application):
             nonlocal stop
             stop = stop_application
-            run(runtime, stop_application)
+            stop_dispatch = runtime.stop_dispatch
+
+            def signal_stop():
+                stop_dispatch()
+                stopping.set()
+
+            with patch.object(runtime, "stop_dispatch", signal_stop):
+                run(runtime, stop_application)
 
         napcat_task = None
 
@@ -67,6 +88,8 @@ class ArchitectureA02ForegroundTests(unittest.TestCase):
             async def send(raw_request):
                 request = json.loads(raw_request)
                 outgoing.put_nowait(request)
+                if request["params"].get("user_id") == "101":
+                    self.assertTrue(await asyncio.to_thread(stopping.wait, 3))
                 incoming.put_nowait(json.dumps({
                     "status": "ok", "retcode": 0, "echo": request["echo"], "data": {"message_id": 9001},
                 }))
@@ -99,6 +122,7 @@ class ArchitectureA02ForegroundTests(unittest.TestCase):
                     self.assertEqual(delivery["params"], {
                         "user_id": "101", "message": [{"type": "text", "data": {"text": "单人样本"}}],
                     })
+                    clock.return_value += 30
                 finally:
                     await asyncio.to_thread(stop)
                 self.assertTrue(outgoing.empty())
@@ -116,6 +140,7 @@ class ArchitectureA02ForegroundTests(unittest.TestCase):
         self.assertIsNotNone(napcat_task)
         napcat_task.result()
         http.assert_not_called()
+        self.assertEqual(receipts, ["9001"])
         with closing(SQLiteStorage(database_path)) as storage:
             next_id, *tasks = storage.load_scheduler_state()
         self.assertEqual(next_id, LEGACY_SCHEDULER_SNAPSHOT[0])

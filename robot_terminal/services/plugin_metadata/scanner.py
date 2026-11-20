@@ -21,9 +21,6 @@ class PluginMetadataScanner:
         self.manifest_reader = manifest_reader or PluginManifestReader(plugin_dir)
         self.feature_reader = feature_reader or PluginFeatureAstReader()
 
-    def current_plugin_names(self) -> list[str]:
-        return list(self.current_plugin_metadata().keys())
-
     def current_plugin_metadata(self) -> dict[str, dict[str, str]]:
         metadata: dict[str, dict[str, str]] = {}
         for root, manifest, plugin_name in self._plugin_contexts():
@@ -32,8 +29,11 @@ class PluginMetadataScanner:
 
     def current_plugin_feature_metadata(self) -> dict[tuple[str, str], dict[str, str]]:
         metadata: dict[tuple[str, str], dict[str, str]] = {}
-        plugin_metadata = self.current_plugin_metadata()
-        for root, manifest, plugin_name in self._plugin_contexts():
+        contexts = self._plugin_contexts()
+        plugin_metadata = {
+            plugin_name: self.manifest_reader.plugin_metadata(root, manifest) for root, manifest, plugin_name in contexts
+        }
+        for root, manifest, plugin_name in contexts:
             feature_manifest = self.manifest_reader.feature_manifest(manifest)
             for feature_file in self.feature_reader.iter_feature_files(root):
                 info = self.feature_reader.read_feature_info(feature_file)

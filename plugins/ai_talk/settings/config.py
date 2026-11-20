@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from plugins.ai_talk.services.tool_registry import tool_definitions
 
-PLUGIN_DEPENDENCIES = ["ddgs", "openai"]
-
 MAX_AI_TALK: int = 100
 DEEPSEEK_MODEL = "deepseek-v4.1-flash"
 LUNA_MODEL = "gpt-5.6-luna"
