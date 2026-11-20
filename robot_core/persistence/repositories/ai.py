@@ -50,20 +50,40 @@ class AiSessionRepository(SQLiteRepository):
             for row in rows
         }
 
-    def save(self, user_id: str, session: dict[str, Any]) -> None:
-        with self.lock, self.conn:
-            self._write(user_id, session)
+    def get_count(self, user_id: str) -> int:
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT cnt FROM ai_sessions WHERE user_id=?", (str(user_id),),
+            ).fetchone()
+        return int(row["cnt"]) if row else 0
 
-    def _write(self, user_id: str, session: dict[str, Any]) -> None:
+    def reset_count(self, user_id: str) -> None:
+        with self.lock, self.conn:
+            self.conn.execute(
+                "UPDATE ai_sessions SET cnt=0, updated_at=? WHERE user_id=?",
+                (self.now(), str(user_id)),
+            )
+
+    def save(self, user_id: str, session: dict[str, Any], *, count_delta: int | None = None) -> None:
+        """None 写入会话带来的绝对轮次；0 保留当前值，其余按增量更新。"""
+        with self.lock, self.conn:
+            self._write(user_id, session, count_delta=count_delta)
+
+    def _write(self, user_id: str, session: dict[str, Any], *, count_delta: int | None = None) -> None:
+        count_update = ""
+        if count_delta is None:
+            count_update = "cnt=excluded.cnt,"
+        elif count_delta:
+            count_update = "cnt=ai_sessions.cnt + excluded.cnt,"
         self.conn.execute(
-            """
+            f"""
             INSERT INTO ai_sessions(user_id, cnt, sent, received, messages, updated_at)
             VALUES(?, ?, ?, ?, ?, ?)
-            ON CONFLICT(user_id) DO UPDATE SET
-                cnt=excluded.cnt, sent=excluded.sent, received=excluded.received,
+            ON CONFLICT(user_id) DO UPDATE SET {count_update}
+                sent=excluded.sent, received=excluded.received,
                 messages=excluded.messages, updated_at=excluded.updated_at
             """,
-            (str(user_id), int(session.get("cnt", 0)),
+            (str(user_id), int(session.get("cnt", 0)) if count_delta is None else count_delta,
              int(session.get("send", session.get("sent", 0))),
              int(session.get("get", session.get("received", 0))),
              self.dumps(session.get("messages", [])), self.now()),
@@ -72,7 +92,7 @@ class AiSessionRepository(SQLiteRepository):
     def settle_run(
         self, user_id: str, session: dict[str, Any], run_id: str, *,
         status: str, result: str, error_code: str, checkpoint: dict[str, Any],
-        send_status: str = "pending",
+        send_status: str = "pending", count_delta: int = 0,
     ) -> bool:
         """会话、计数和运行结果在同一事务结算；重入和已取消运行不能再次结算。"""
         with self.lock, self.conn:
@@ -85,7 +105,7 @@ class AiSessionRepository(SQLiteRepository):
             )
             if changed.rowcount != 1:
                 return False
-            self._write(user_id, session)
+            self._write(user_id, session, count_delta=count_delta)
             return True
 
     def save_all(self, sessions: dict[str, dict[str, Any]]) -> None:

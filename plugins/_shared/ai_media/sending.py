@@ -1,10 +1,54 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
+from markdown_it import MarkdownIt
+
 from robot_core.foundation.exceptions import CaptExceptions, ErrorType
 from robot_core.foundation.types import Type
+
+
+_MARKDOWN = MarkdownIt("commonmark", {"html": False}).enable(("table", "strikethrough"))
+_BOLD_LINE = re.compile(r"\*\*([^*\n]+)\*\*")
+
+
+def qq_plain_text(text: str) -> str:
+    """将模型回答转为 QQ 可直接阅读的文字，保留代码原文和来源网址。"""
+    parts: list[str] = []
+    for block in _MARKDOWN.parse(text):
+        if block.type == "inline":
+            children = block.children or []
+            # 模型有时在行末的加粗标记前留空格，CommonMark 会将这种标题视为文字。
+            if len(children) == 1 and children[0].type == "text" and (heading := _BOLD_LINE.fullmatch(block.content)):
+                parts.append(heading[1].strip())
+                continue
+            link, label_start = None, 0
+            for token in children:
+                if token.type in {"text", "code_inline"}:
+                    parts.append(token.content)
+                elif token.type in {"softbreak", "hardbreak"}:
+                    parts.append("\n")
+                elif token.type == "link_open":
+                    link, label_start = token.attrGet("href"), len(parts)
+                elif token.type == "link_close" and link and "".join(parts[label_start:]) != link:
+                    parts.append(f"（{link}）")
+                elif token.type == "image":
+                    parts.extend(child.content for child in token.children or [] if child.type in {"text", "code_inline"})
+        elif block.type in {"fence", "code_block"}:
+            parts.extend((block.content, "\n"))
+        elif block.type in {"paragraph_close", "heading_close"}:
+            parts.append("\n" if block.hidden else "\n\n")
+        elif block.type == "list_item_open":
+            parts.append(f"{block.info}、" if block.info else "• ")
+        elif block.type in {"th_close", "td_close"}:
+            parts.append("　")
+        elif block.type == "tr_close":
+            parts[-1] = "\n"
+        elif block.type in {"table_close", "bullet_list_close", "ordered_list_close", "hr"}:
+            parts.append("\n")
+    return "".join(parts).strip("\n")
 
 
 class DeliveryError(RuntimeError):
@@ -73,6 +117,7 @@ class MessageSender:
         return self.send_msg(msg, nodes, timeout=timeout)
 
     def send_answer(self, msg: ReplyTarget, text: str, source_name: str = "deepseek", *, timeout: float = 10.0) -> str:
+        text = qq_plain_text(text)
         prefix = f"以下回答来自{source_name}，请自主甄别！\n"
         if len(text) <= 1000:
             return self.send_text(msg, ("\n" if msg.is_group else "") + prefix + text, at_sender=msg.is_group, timeout=timeout)
@@ -84,7 +129,7 @@ class MessageSender:
         self, msg: ReplyTarget, text: str, images: list[dict[str, Any]], source_name: str = "",
         *, timeout: float = 10.0,
     ) -> str:
-        caption = (f"以下回答来自{source_name}，请自主甄别！\n" if source_name else "") + text
+        caption = f"以下回答来自{source_name}，请自主甄别！\n{qq_plain_text(text)}" if source_name else text
         image_parts = [{"type": Type.Msg.image, "data": {"file": item["image_url"]}} for item in images]
         if len(caption) > 1000:
             content = [{"type": Type.Msg.text, "data": {"text": caption}}, *image_parts]

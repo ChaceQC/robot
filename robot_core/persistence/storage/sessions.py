@@ -21,8 +21,10 @@ class SessionStorageMixin:
     def load_ai_sessions(self) -> dict[str, dict[str, Any]]:
         return self.repositories.ai_session.load_all()
 
-    def save_ai_session(self, user_id: str, session: dict[str, Any]) -> None:
-        self.repositories.ai_session.save(user_id, session)
+    def save_ai_session(
+        self, user_id: str, session: dict[str, Any], *, count_delta: int | None = None,
+    ) -> None:
+        self.repositories.ai_session.save(user_id, session, count_delta=count_delta)
 
     def save_ai_sessions(self, sessions: dict[str, dict[str, Any]]) -> None:
         self.repositories.ai_session.save_all(sessions)

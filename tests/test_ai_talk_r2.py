@@ -267,6 +267,23 @@ class ResponsesStreamTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in loads.call_args_list], ["{}", raw])
         self.assertEqual(result.usage, TokenUsage(100, 20, 60, 10))
 
+    def test_terminal_tool_item_id_can_change_for_the_same_call(self):
+        raw = '{"query":"武汉天气"}'
+        stream = [
+            event("response.output_item.added", output_index=0, item=function_item(name="web_search", arguments="")),
+            event("response.function_call_arguments.done", output_index=0, item_id="item-1", arguments=raw),
+        ]
+        final_item = function_item(item_id="final-item", name="web_search", arguments=raw)
+        result = stream_result([*stream, completed(output=[final_item])])
+        result.require_completed()
+        self.assertEqual([call["id"] for call in result.message["tool_calls"]], ["call-1"])
+        self.assertEqual(result.tool_arguments, {"call-1": {"query": "武汉天气"}})
+
+        conflict = stream_result([*stream, completed(output=[{**final_item, "call_id": "other-call"}])])
+        self.assertEqual(conflict.error_code, "invalid_response")
+        self.assertIn("call_id 在事件间不一致", conflict.protocol_detail)
+        self.assertFalse(conflict.tool_arguments)
+
     def test_incomplete_output_items_still_collect_terminal_status_and_usage(self):
         for item in (
             {**function_item(arguments="{"), "status": "incomplete"},

@@ -8,6 +8,8 @@ from typing import Any
 from openai import OpenAI
 import requests
 
+from .image_inputs import MAX_SOURCE_IMAGE_BYTES, download_image
+
 
 REQUEST_TIMEOUT_SECONDS = 300
 
@@ -16,9 +18,14 @@ def _encoded_images(items: Any) -> list[str]:
     encoded_images: list[str] = []
     for item in items or []:
         encoded = item.get("b64_json") if isinstance(item, dict) else getattr(item, "b64_json", None)
-        if not encoded:
-            raise RuntimeError("Images API response did not contain image data")
-        base64.b64decode(encoded, validate=True)
+        if encoded:
+            base64.b64decode(encoded, validate=True)
+        else:
+            url = item.get("url") if isinstance(item, dict) else getattr(item, "url", None)
+            if not url:
+                raise RuntimeError("Images API response did not contain b64_json or url")
+            content = download_image(url, MAX_SOURCE_IMAGE_BYTES)
+            encoded = base64.b64encode(content).decode("ascii")
         encoded_images.append(encoded)
     if not encoded_images:
         raise RuntimeError("Images API returned no images")
@@ -77,6 +84,7 @@ def generate_images(
     model: str,
     input_images: list[Path],
     size: str = "1024x1024",
+    quality: str = "high",
     output_format: str = "png",
     timeout_seconds: float = REQUEST_TIMEOUT_SECONDS,
 ) -> list[str]:
@@ -84,7 +92,7 @@ def generate_images(
         "model": model,
         "prompt": prompt,
         "size": size,
-        "quality": "high",
+        "quality": quality,
         "output_format": output_format,
         "n": 1,
     }

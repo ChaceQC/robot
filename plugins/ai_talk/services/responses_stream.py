@@ -22,6 +22,7 @@ class StreamCompletion:
     usage: TokenUsage = field(default_factory=TokenUsage)
     error_code: str = ""
     tool_arguments: dict[str, dict[str, Any]] = field(default_factory=dict)
+    protocol_detail: str = ""
 
     def require_completed(self) -> None:
         if self.status != "completed" or self.error_code:
@@ -56,14 +57,19 @@ class _Call:
     def identify(self, name: str, value: Any) -> None:
         if value is None or value == "":
             return
-        if not isinstance(value, str) or (getattr(self, name) and getattr(self, name) != value):
-            raise _ProtocolError("工具调用身份冲突")
+        if not isinstance(value, str):
+            raise _ProtocolError(f"工具调用字段 {name} 不是字符串")
+        if getattr(self, name) and getattr(self, name) != value:
+            raise _ProtocolError(f"工具调用字段 {name} 在事件间不一致")
         setattr(self, name, value)
 
-    def update(self, item: Any, *, done: bool) -> None:
-        self.identify("item_id", value_of(item, "id"))
-        # item.id 是输出项 ID，绝不能代替 function_call.call_id。
-        self.identify("call_id", value_of(item, "call_id"))
+    def update(self, item: Any, *, done: bool, final_snapshot: bool = False) -> None:
+        call_id = value_of(item, "call_id")
+        # 流中的 item.id 用于关联增量；最终快照只在 call_id 相同时允许换 item.id。
+        same_call = final_snapshot and bool(self.call_id) and self.call_id == call_id
+        self.identify("call_id", call_id)
+        if not same_call:
+            self.identify("item_id", value_of(item, "id"))
         self.identify("name", value_of(item, "name"))
         arguments = value_of(item, "arguments")
         if arguments is not None:
@@ -140,6 +146,7 @@ def stream_completion(
     first_content: float | None = None
     chunks = 0
     status, error_code = "interrupted", "missing_terminal_event"
+    event_type = protocol_detail = ""
     usage = TokenUsage()
     cancelled = False
 
@@ -158,10 +165,10 @@ def stream_completion(
         if text and first_content is None:
             first_content = time.perf_counter() - started
 
-    def completed_item(index: int, item: Any) -> None:
+    def completed_item(index: int, item: Any, *, final_snapshot: bool = False) -> None:
         kind = value_of(item, "type")
         if kind == "function_call":
-            calls.setdefault(index, _Call()).update(item, done=True)
+            calls.setdefault(index, _Call()).update(item, done=True, final_snapshot=final_snapshot)
         elif kind == "message":
             if value_of(item, "status") not in {None, "completed"}:
                 incomplete_messages.add(index)
@@ -202,8 +209,10 @@ def stream_completion(
                     call.identify("name", value_of(event, "name"))
                     delta = event_type.endswith(".delta")
                     arguments = value_of(event, "delta" if delta else "arguments")
-                    if not isinstance(arguments, str) or (delta and call.finalized):
-                        raise _ProtocolError("工具参数流无效")
+                    if not isinstance(arguments, str):
+                        raise _ProtocolError("工具参数不是字符串")
+                    if delta and call.finalized:
+                        raise _ProtocolError("工具参数结束后又收到增量")
                     call.arguments = call.arguments + arguments if delta else arguments
                     call.finalized = not delta
                     if len(call.arguments) > 262144:
@@ -224,7 +233,7 @@ def stream_completion(
                         texts.clear()
                         incomplete_messages.clear()
                         for index, item in enumerate(output):
-                            completed_item(index, item)
+                            completed_item(index, item, final_snapshot=True)
                     if incomplete_messages:
                         raise _ProtocolError("消息输出项未完成")
                     break
@@ -236,8 +245,9 @@ def stream_completion(
     except InterruptedError:
         cancelled = True
         status, error_code = "cancelled", "cancelled"
-    except _ProtocolError:
+    except _ProtocolError as exc:
         status, error_code = "failed", "invalid_response"
+        protocol_detail = f"{event_type}: {exc}"
     except Exception as exc:
         status = "interrupted" if chunks else "failed"
         http_status = getattr(exc, "status_code", None)
@@ -254,8 +264,9 @@ def stream_completion(
                     raise _ProtocolError("重复的工具调用 ID")
                 tool_results.append(tool_result)
                 tool_arguments[call.call_id] = arguments
-        except _ProtocolError:
+        except _ProtocolError as exc:
             status, error_code = "failed", "invalid_tool_call"
+            protocol_detail = f"工具调用汇总: {exc}"
             tool_results.clear()
             tool_arguments.clear()
     content = "".join(texts[key] for key in sorted(texts))
@@ -267,7 +278,7 @@ def stream_completion(
     result = StreamCompletion(
         message, ("tool_calls" if tool_results else "stop") if status == "completed" else status,
         first_content, time.perf_counter() - started, chunks, status, usage, error_code,
-        tool_arguments=tool_arguments,
+        tool_arguments=tool_arguments, protocol_detail=protocol_detail,
     )
     if cancelled:
         raise CompletionCancelled(result)

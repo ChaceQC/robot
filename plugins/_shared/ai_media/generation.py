@@ -68,6 +68,7 @@ class GenerationService:
         self, *, prompt: str, image_ids: tuple[str, ...], user_id: str, run_id: str,
         request_key: str, settings: Any, cancel_event: threading.Event, deadline: float,
         regenerate: bool = False, output_format: str = "png", size: str = "1024x1024",
+        quality: str = "high",
     ) -> GeneratedImages:
         self._check(cancel_event, deadline)
         if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 8000:
@@ -88,7 +89,7 @@ class GenerationService:
         signature_parts = [
             "image-request-v1", prompt.strip(), checksums, model,
             hashlib.sha256(base_url.rstrip("/").encode("utf-8")).hexdigest(),
-            size, "high", output_format, 1,
+            size, quality, output_format, 1,
         ]
         if output_format == "gif":
             signature_parts.extend((60, 2000 / 60))
@@ -136,7 +137,7 @@ class GenerationService:
                 started = True
                 encoded = generate_images(
                     prompt=prompt.strip(), base_url=base_url, api_key=api_key, model=model,
-                    input_images=paths, size=size, output_format=output_format,
+                    input_images=paths, size=size, quality=quality, output_format=output_format,
                     timeout_seconds=max(0.1, min(
                         settings.image_generation_timeout_seconds, deadline - time.monotonic(),
                     )),

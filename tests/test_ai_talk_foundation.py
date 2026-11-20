@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,6 +36,7 @@ from plugins.ai_talk.features import ai_talk, session_commands
 from plugins.ai_talk.messaging.inputs import MessageSource, normalize_input, prepare_talk
 from plugins.ai_talk.services import chat_client
 from plugins.ai_talk.sessions import state
+from plugins.ai_talk.settings.config import MAX_AI_TALK
 from plugins.ai_talk.settings.runtime import TalkSettings, read_settings, save_settings
 
 
@@ -56,11 +58,11 @@ def quoted(message_id, segments=None, sender="900", group="10"):
     return {"type": "reply", "data": data}
 
 
-def message(value="", *, user="101", group="10", mid="incoming", parts=None):
+def message(value="", *, user="101", nickname=None, group="10", mid="incoming", parts=None):
     return Message({
         "self_id": "900", "post_type": "message", "message_type": "group" if group else "private",
         "user_id": user, "group_id": group, "message_id": mid, "time": 1700000000,
-        "sender": {"user_id": user, "nickname": user},
+        "sender": {"user_id": user, "nickname": user if nickname is None else nickname},
         "message": parts if parts is not None else [text(value)],
         "raw_message": "raw CQ representation intentionally unused",
     }, log_raw=False)
@@ -209,6 +211,40 @@ class AiTalkFoundationTests(unittest.TestCase):
         self.assertEqual(state.snapshot("101")["cnt"], 3)
         self.assertEqual(self.calls[1]["input"][:len(self.calls[0]["input"])], self.calls[0]["input"])
         self.assertEqual(sum(item.get("role") == "user" for item in self.calls[2]["input"]), 3)
+
+    def test_live_count_edit_changes_quota_and_is_used_at_settlement(self):
+        self.run_message(message("#ds 第一轮", mid="quota-first"))
+        entered, release = self.gate()
+
+        def blocked(client, request, **kwargs):
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return self.record_completion(client, request)
+
+        self.stream.side_effect = blocked
+        count_sql = "SELECT cnt FROM ai_sessions WHERE user_id=?"
+        set_count_sql = "UPDATE ai_sessions SET cnt=? WHERE user_id=?"
+        with closing(sqlite3.connect(self.storage.database_path)) as editor:
+            with editor:
+                editor.execute(set_count_sql, (MAX_AI_TALK, "101"))
+            self.start(message("#ds 查看剩余轮次", mid="quota-view"))
+            self.assertIn("剩余对话次数：0", repr(self.reply.sent[-1]))
+            self.assertIsNone(self.start(message("#ds 超出限额", mid="quota-rejected")))
+            self.assertIn("已达到", repr(self.reply.sent[-1]))
+
+            with editor:
+                editor.execute(set_count_sql, (4, "101"))
+            lease = self.start(message("#ds 再聊一轮", mid="quota-admitted"))
+            self.assertIsNotNone(lease)
+            self.assertTrue(entered.wait(5))
+            self.assertEqual(editor.execute(count_sql, ("101",)).fetchone()[0], 4)
+            with editor:
+                editor.execute(set_count_sql, (5, "101"))
+            release.set()
+            self.assertTrue(lease.finished.wait(5))
+            self.assertEqual(editor.execute(count_sql, ("101",)).fetchone()[0], 6)
+            self.start(message("#ds 重置对话次数 101", user="1", mid="quota-reset"))
+            self.assertEqual(editor.execute(count_sql, ("101",)).fetchone()[0], 0)
 
     def test_two_users_execute_concurrently_without_context_or_delivery_mix(self):
         entered = {user: threading.Event() for user in ("101", "202")}
@@ -432,20 +468,34 @@ class AiTalkFoundationTests(unittest.TestCase):
         self.start(message("#ds 清空对话记录 101", user="1", mid="owner-clear"))
         self.assertEqual(state.snapshot("101")["cnt"], 0)
 
-    def test_history_view_keeps_legacy_and_structured_messages(self):
+    def test_history_view_shows_only_legacy_and_current_message_bodies(self):
         state.ai_message["101"] = {**state.default_user_state(), "messages": [
-            {"role": "user", "content": "旧正文"},
-            {"role": "assistant", "content": "旧回答"},
+            {"role": "user", "content": "**旧正文**"},
+            {"role": "assistant", "content": "**旧回答**"},
             {"role": "user", "content": [
-                {"type": "text", "text": "新正文"}, {"type": "image_ref", "image_id": "private-id", "index": 1},
+                {"type": "text", "text": "旧图文正文"}, {"type": "image_ref", "image_id": "private-id", "index": 1},
             ]},
+            {"role": "user", "trigger": "mention", "content": [
+                {"type": "text", "text": "[本轮元信息；随消息固定保存]\n发言者 QQ：101；来源：group/10"},
+                {"type": "text", "text": "旧引用材料"},
+                {"type": "text", "text": "[当前用户正文]\n旧结构化正文"},
+            ]},
+            {"role": "user", "content": "[本轮执行状态] 不再新增工具。"},
+            {"role": "user", "content": [{"type": "text", "text": "图像工具资料"}], "_context_supplement": True},
         ]}
+        self.run_message(message(mid="new-question", nickname="小雨", parts=[
+            text("#ds 早上好，"), quoted("prior", [text("新引用材料")], sender="202"), text("查一下近日湖北武汉的天气"),
+        ]))
+        metadata = self.calls[0]["input"][-1]["content"][0]["text"]
+        self.assertIn('QQ 昵称："小雨"', metadata)
+        self.assertNotIn("本轮元信息", metadata)
+
         session_commands.show_history(ReplyTarget.from_message(message(group=None)), self.controller.sender)
-        self.assertEqual(self.reply.sent[-1][:2], ("private", "101"))
-        output = repr(self.reply.sent)
-        for value in ("旧正文", "旧回答", "新正文", "[图片 1]"):
-            self.assertIn(value, output)
-        self.assertNotIn("private-id", output)
+        scope, recipient, nodes, _ = self.reply.sent[-1]
+        self.assertEqual((scope, recipient), ("private", "101"))
+        self.assertEqual([node["data"]["content"][0]["data"]["text"] for node in nodes], [
+            "**旧正文**", "旧回答", "旧图文正文", "旧结构化正文", "早上好，查一下近日湖北武汉的天气", "answer-1",
+        ])
 
     def test_delivery_failure_preserves_result_and_releases_state_even_if_notice_fails(self):
         self.reply.send_group_msg = Mock(side_effect=RuntimeError("simulated transport failure"))
@@ -455,6 +505,24 @@ class AiTalkFoundationTests(unittest.TestCase):
         self.assertFalse(state.is_current(lease))
         self.assertEqual(state.snapshot("101")["cnt"], 1)
         self.assertEqual(run["reply_ids"], [])
+
+    def test_qq_answer_renders_model_markdown_as_plain_text(self):
+        answer = (
+            "**武汉近日天气 **\n\n"
+            "当前国际现货黄金价为 **3780.46 美元/盎司**。\n\n"
+            "| 日期 | 天气 |\n| --- | --- |\n| 18日 | 小雨 |\n\n"
+            "来源：[新浪](https://example.com)\n\n"
+            "```python\nf(**kwargs)\n```"
+        )
+        self.controller.sender.send_answer(ReplyTarget.from_message(message()), answer)
+        self.assertEqual(self.reply.sent[-1][2][-1], ("text", (
+            "\n以下回答来自deepseek，请自主甄别！\n"
+            "武汉近日天气\n\n"
+            "当前国际现货黄金价为 3780.46 美元/盎司。\n\n"
+            "日期　天气\n18日　小雨\n\n"
+            "来源：新浪（https://example.com）\n\n"
+            "f(**kwargs)"
+        )))
 
     def test_long_answer_uses_forward_planner_and_returns_actual_message_id(self):
         class Transport(NapCatMessageSenderMixin):
@@ -558,9 +626,10 @@ class AiTalkFoundationTests(unittest.TestCase):
         self.assertEqual(state.snapshot("101")["cnt"], 2)
 
     def test_current_attached_or_quoted_image_still_requires_image_capability(self):
-        state.ai_message["101"] = {**state.default_user_state(), "cnt": 4, "messages": [
+        state.ai_message["101"] = {**state.default_user_state(), "messages": [
             {"role": "user", "content": "old"}, {"role": "assistant", "content": "kept"},
         ]}
+        self.storage.save_ai_session("101", {**state.ai_message["101"], "cnt": 4})
         before = copy.deepcopy(state.ai_message["101"]["messages"])
         photo = image_segment(image_bytes())
         with patch.object(self.images, "capture", wraps=self.images.capture) as capture:

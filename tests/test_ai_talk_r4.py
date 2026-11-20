@@ -128,6 +128,8 @@ class ImageGenerationTests(unittest.TestCase):
         self.assertEqual(self.storage.get_counter("gpt_image", "101"), 1)
         self.assertEqual(self.upstream_calls[0]["model"], "gpt-image-2.5")
         self.assertEqual(self.upstream_calls[0]["inputs"], [])
+        self.assertTrue({"generate_image", "edit_image"}.issubset(tool["name"] for tool in self.calls[0]["tools"]))
+        self.assertIn("本轮已提供图片工具：generate_image", self.calls[0]["input"][0]["content"])
         self.assertEqual(len(request_images(self.calls[1])), 1)
         self.run_message(fixtures.message("#luna 刚才那张图是什么颜色", group=None, mid="followup"))
         self.assertEqual(request_images(self.calls[1]), request_images(self.calls[2]))
@@ -539,6 +541,7 @@ class ImageGenerationTests(unittest.TestCase):
         lease = self.run_message(fixtures.message("#ds 画一张图", mid="disabled"))
         self.assertEqual(self.storage.repositories.ai_run.get(lease.run_id)["checkpoint"]["calls"][0]["result"]["error_code"], "image_generation_disabled")
         self.assertTrue({"generate_image", "edit_image"}.isdisjoint(tool["name"] for tool in self.calls[0]["tools"]))
+        self.assertNotIn("本轮已提供图片工具", self.calls[0]["input"][0]["content"])
         run_id, source = self.image_run(mid="private-source")
         image_id = self.images.capture_bytes("101", self.output, source, run_id, TalkSettings(), lambda: None)
         with self.assertRaises(GenerationError) as failure:

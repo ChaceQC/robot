@@ -7,7 +7,9 @@ from itertools import chain
 from typing import Any, Callable
 
 from plugins._shared.ai_media.image_inputs import ImageInputError
-from plugins.ai_talk.settings.config import READ_ONLY_TOOLS_CONFIG, SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION, TOOLS_CONFIG
+from plugins.ai_talk.settings.config import (
+    IMAGE_TOOLS_PROMPT, READ_ONLY_TOOLS_CONFIG, SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION, TOOLS_CONFIG,
+)
 from plugins.ai_talk.settings.runtime import TalkSettings
 
 
@@ -114,7 +116,12 @@ def select_context(
     image_loader: Callable[[str], dict[str, Any]] | None = None,
 ) -> ContextSelection:
     """按入轮前的历史边界准备请求，不改写原历史。"""
-    prepared = [current_system_message()]
+    system = current_system_message()
+    tools = READ_ONLY_TOOLS_CONFIG
+    if settings.image_generation_enabled:
+        tools = TOOLS_CONFIG
+        system["content"] += "\n" + IMAGE_TOOLS_PROMPT
+    prepared = [system]
     current_images: list[tuple[list[dict[str, Any]], int]] = []
     history_images: list[list[tuple[list[dict[str, Any]], int]]] = []
     for index, message in enumerate(messages):
@@ -172,7 +179,6 @@ def select_context(
             content[index] = {"type": "text", "text": f"[历史图片不可用：{reason}。]"}
             compacted = True
 
-    tools = TOOLS_CONFIG if settings.image_generation_enabled else READ_ONLY_TOOLS_CONFIG
     tokens = _text_tokens(json.dumps(tools, ensure_ascii=False, separators=(",", ":")))
     tokens += sum(_message_cost(message, settings.context_image_tokens) for message in prepared)
     return ContextSelection(prepared, tools, 0, tokens, image_count, compacted)

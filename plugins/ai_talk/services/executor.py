@@ -156,8 +156,9 @@ class SingleTurnExecutor:
             "模型正在分析工具结果" if self.call_records else "模型正在处理你的问题"
         )
         logger.logger.info(
-            "AI 模型开始 run=%s provider=%s call=%s phase=%s",
+            "AI 模型开始 run=%s provider=%s call=%s phase=%s tool_choice=%s tools=%s",
             self.lease.run_id, self.provider, self.model_calls, phase,
+            request["tool_choice"], ",".join(tool["name"] for tool in request["tools"]),
         )
         with self.usage_lock:
             usage_index = len(self.usage_calls)
@@ -200,6 +201,11 @@ class SingleTurnExecutor:
                 self.lease.run_id, self.provider, self.model_calls, time.monotonic() - started,
             )
         self.check_active()
+        if response.protocol_detail:
+            logger.logger.warning(
+                "AI 模型流校验失败 run=%s provider=%s call=%s detail=%s",
+                self.lease.run_id, self.provider, usage_index + 1, response.protocol_detail,
+            )
         response.require_completed()
         return response
 

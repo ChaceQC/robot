@@ -133,13 +133,13 @@ def close_checkpoint(checkpoint: dict[str, Any], code: str, stage: str) -> dict[
 
 def default_user_state() -> dict[str, Any]:
     return {
-        "cnt": 0, "messages": [current_system_message()],
+        "messages": [current_system_message()],
         "send": 0, "get": 0,
     }
 
 
-def save_user_state(user_id: str) -> None:
-    storage.save_ai_session(str(user_id), ai_message[str(user_id)])
+def save_user_state(user_id: str, *, count_delta: int | None = 0) -> None:
+    storage.save_ai_session(str(user_id), ai_message[str(user_id)], count_delta=count_delta)
 
 
 def init_user_state_if_needed(user_id: str) -> None:
@@ -150,10 +150,17 @@ def init_user_state_if_needed(user_id: str) -> None:
             save_user_state(user_id)
 
 
-def snapshot(user_id: str) -> dict[str, Any]:
+def get_count(user_id: str) -> int:
+    return storage.repositories.ai_session.get_count(str(user_id))
+
+
+def snapshot(user_id: str, *, include_count: bool = True) -> dict[str, Any]:
     user_id = str(user_id)
     with _slot(user_id).lock:
-        return copy.deepcopy(ai_message.get(user_id, default_user_state()))
+        result = copy.deepcopy(ai_message.get(user_id, default_user_state()))
+        if include_count:
+            result["cnt"] = get_count(user_id)
+        return result
 
 
 def begin(user_id: str, run_id: str, *, limit: int, exempt: bool = False) -> tuple[SessionLease | None, str]:
@@ -162,9 +169,9 @@ def begin(user_id: str, run_id: str, *, limit: int, exempt: bool = False) -> tup
     with slot.lock:
         if slot.active is not None:
             return None, "busy"
-        user_state = ai_message.setdefault(user_id, default_user_state())
-        if user_state["cnt"] >= limit and not exempt:
+        if not exempt and get_count(user_id) >= limit:
             return None, "quota"
+        user_state = ai_message.setdefault(user_id, default_user_state())
         lease = SessionLease(
             user_id, run_id, slot.generation, copy.deepcopy(user_state["messages"]),
             base_message_count=len(user_state["messages"]), received=user_state["get"] + 1,
@@ -197,11 +204,14 @@ def commit(lease: SessionLease, *, count: bool = True, run_changes: dict[str, An
         previous = ai_message[lease.user_id]
         updated = {
             **previous, "messages": migrate_system_messages(lease.messages),
-            "cnt": previous["cnt"] + int(count), "send": previous["get"],
+            "send": previous["get"],
         }
+        count_delta = int(count)
         if run_changes is None:
-            storage.save_ai_session(lease.user_id, updated)
-        elif not storage.repositories.ai_session.settle_run(lease.user_id, updated, lease.run_id, **run_changes):
+            storage.save_ai_session(lease.user_id, updated, count_delta=count_delta)
+        elif not storage.repositories.ai_session.settle_run(
+            lease.user_id, updated, lease.run_id, count_delta=count_delta, **run_changes,
+        ):
             return False
         ai_message[lease.user_id] = updated
         lease.committed = True
@@ -268,18 +278,15 @@ def clear(user_id: str, *, reset_count: bool = False) -> None:
         previous = ai_message.get(user_id, default_user_state())
         fresh = default_user_state()
         if not reset_count:
-            fresh["cnt"] = previous["cnt"]
             fresh["send"] = fresh["get"] = max(previous["send"], previous["get"])
         ai_message[user_id] = fresh
-        save_user_state(user_id)
+        save_user_state(user_id, count_delta=None if reset_count else 0)
 
 
 def reset_count(user_id: str) -> None:
     user_id = str(user_id)
     with _slot(user_id).lock:
-        user_state = ai_message.setdefault(user_id, default_user_state())
-        user_state["cnt"] = 0
-        save_user_state(user_id)
+        storage.repositories.ai_session.reset_count(user_id)
 
 
 def recover_unfinished_messages() -> None:
@@ -338,5 +345,7 @@ def initialize_state(bound_storage: Any) -> None:
         _slots.clear()
         storage = bound_storage
         ai_message = storage.load_ai_sessions()
+        for user_state in ai_message.values():
+            user_state.pop("cnt", None)
     recover_unfinished_messages()
     storage.repositories.ai_run.recover()

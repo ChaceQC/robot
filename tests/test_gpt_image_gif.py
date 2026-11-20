@@ -91,12 +91,21 @@ class GifCommandTests(unittest.TestCase):
         self.assertEqual(len(self.reply.sent), sent)
         self.upstream.assert_not_called()
 
-    def test_gpt_uses_png_and_auto_size(self):
-        self.run_gpt(fixtures.message("#gpt 画太阳", mid="png"))
-        self.assertEqual(self.calls_to_upstream, [{
+    def test_gpt_downloads_url_result_with_max_quality_and_auto_size(self):
+        url = "https://images.invalid/result.png"
+        self.upstream.side_effect = image_generator.generate_images
+        with (
+            patch.object(image_generator, "OpenAI") as openai,
+            patch.object(image_generator, "download_image", return_value=self.png) as download,
+        ):
+            api = openai.return_value.__enter__.return_value.images
+            api.generate.return_value = SimpleNamespace(data=[SimpleNamespace(url=url)])
+            self.run_gpt(fixtures.message("#gpt 画太阳", mid="png"))
+        self.assertEqual(api.generate.call_args.kwargs, {
             "prompt": "画太阳", "model": "gpt-image-2.5", "size": "auto",
-            "output_format": "png", "inputs": [],
-        }])
+            "quality": "max", "output_format": "png", "n": 1,
+        })
+        self.assertEqual(download.call_args.args[0], url)
         self.assertEqual(self.sent_image(), self.png)
         self.assertEqual(self.storage.get_counter("gpt_image", "101"), 1)
         self.assertIn("图片已生成。", repr(self.reply.sent))

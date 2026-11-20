@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from plugins._shared.ai_media.sending import MessageSender, ReplyTarget
+from typing import Any
+
+from plugins._shared.ai_media.sending import MessageSender, ReplyTarget, qq_plain_text
+from plugins.ai_talk.messaging.inputs import USER_BODY_PREFIX
 from plugins.ai_talk.sessions import state
 from plugins.ai_talk.settings.config import MAX_AI_TALK
 
@@ -51,7 +54,7 @@ def manage_group_blacklist(
 
 
 def show_remained_times(msg: ReplyTarget, sender: MessageSender, *, owner: bool) -> None:
-    remaining = "不限" if owner else max(0, MAX_AI_TALK - state.snapshot(msg.user_id)["cnt"])
+    remaining = "不限" if owner else max(0, MAX_AI_TALK - state.get_count(msg.user_id))
     sender.send_text(msg, f"\n剩余对话次数：{remaining}", at_sender=True)
 
 
@@ -80,17 +83,26 @@ def reset_times(msg: ReplyTarget, cmd_msg: str, sender: MessageSender, *, owner:
     sender.send_text(msg, "已重置对话次数！", at_sender=msg.is_group)
 
 
-def history_text(content) -> str:
+def history_text(item: dict[str, Any]) -> str:
+    if item.get("_context_supplement"):
+        return ""
+    if "body_text" in item:
+        return item["body_text"]
+    user = item.get("role") == "user"
+    content = item.get("content")
     if isinstance(content, str):
-        return content
+        return "" if user and content.startswith("[本轮执行状态] ") else content
     if not isinstance(content, list):
         return ""
-    return "\n".join(
-        str(part.get("text", "")) if part.get("type") in {"text", "input_text", "output_text"}
-        else f"[图片 {part.get('index', '')}]" if part.get("type") in {"image_ref", "input_image", "image_url"}
-        else "[非文本内容]"
-        for part in content if isinstance(part, dict)
-    )
+    texts = [
+        str(part.get("text", "")) for part in content
+        if isinstance(part, dict) and part.get("type") in {"text", "input_text", "output_text"}
+    ]
+    if user:
+        bodies = [text.removeprefix(USER_BODY_PREFIX) for text in texts if text.startswith(USER_BODY_PREFIX)]
+        if bodies or "trigger" in item:
+            return "".join(bodies).strip()
+    return "\n".join(texts)
 
 
 def show_history(msg: ReplyTarget, sender: MessageSender) -> None:
@@ -99,10 +111,12 @@ def show_history(msg: ReplyTarget, sender: MessageSender) -> None:
         return
 
     history = []
-    for item in state.snapshot(msg.user_id)["messages"]:
+    for item in state.snapshot(msg.user_id, include_count=False)["messages"]:
         if item.get("role") not in {"user", "assistant"} or item.get("tool_calls"):
             continue
-        content = history_text(item.get("content"))
+        content = history_text(item)
+        if item["role"] == "assistant" and content:
+            content = qq_plain_text(content)
         if content:
             speaker = msg.user_id if item["role"] == "user" else msg.self_id
             history.append((speaker, content if len(content) <= 1000 else content[:1000] + "..."))

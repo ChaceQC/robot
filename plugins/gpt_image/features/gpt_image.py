@@ -190,6 +190,7 @@ class ImageCommandController:
                     prompt=prompt, image_ids=tuple(image_ids), user_id=target.user_id, run_id=run_id,
                     request_key=run_id, settings=settings, cancel_event=cancelled, deadline=deadline,
                     regenerate=True, output_format=output_format, size="auto",
+                    quality="high" if output_format == "gif" else "max",
                 )
                 operation_ids = [result.operation_id]
                 caption = "图片已生成。"

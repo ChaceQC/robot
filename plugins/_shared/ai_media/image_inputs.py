@@ -39,7 +39,7 @@ def _validated_remote_url(url: str) -> str:
     return url
 
 
-def _download_image(url: str, max_bytes: int, check: Callable[[], None]) -> bytes:
+def download_image(url: str, max_bytes: int, check: Callable[[], None] = lambda: None) -> bytes:
     current_url = url
     deadline = time.monotonic() + 30
     for redirect_count in range(MAX_REDIRECTS + 1):
@@ -167,7 +167,7 @@ def read_image_bytes(
         if content is not None:
             break
         try:
-            content = _download_image(url, max_bytes, check_cancelled)
+            content = download_image(url, max_bytes, check_cancelled)
         except ImageInputError as exc:
             error = exc
     opaque_file = bool(file_value) and not any(char in file_value for char in ("/", "\\", ":"))
@@ -175,7 +175,7 @@ def read_image_bytes(
         check_cancelled()
         content, returned_url = _napcat_image_source(client, file_value, max_bytes)
         if content is None and returned_url:
-            content = _download_image(returned_url, max_bytes, check_cancelled)
+            content = download_image(returned_url, max_bytes, check_cancelled)
     if not content:
         raise error or ImageInputError("无法从 NapCat 读取消息中的图片。")
     check_cancelled()

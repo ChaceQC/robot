@@ -20,6 +20,7 @@ CONTROL_COMMANDS = {
     "重发图片",
 }
 BLACKLIST_COMMANDS = {"添加群黑名单", "移除群黑名单"}
+USER_BODY_PREFIX = "[当前用户正文]\n"
 
 
 class InputError(ValueError):
@@ -193,6 +194,7 @@ class QuotedMessage:
 @dataclass(frozen=True, slots=True)
 class ConversationInput:
     user_id: str
+    sender_nickname: str | None
     source: MessageSource
     trigger: TriggerDecision
     text: str
@@ -327,7 +329,7 @@ def normalize_input(msg: Any, prepared: PreparedTalk) -> ConversationInput:
     if not body.strip() and not images and not quotes:
         raise InputError("请在触发词后补充问题，或提供要讨论的图片/引用消息。")
     return ConversationInput(
-        str(msg.user_id), source, decision, body.strip(), tuple(parts), tuple(images),
+        str(msg.user_id), msg.sender_nickname, source, decision, body.strip(), tuple(parts), tuple(images),
         tuple(quotes), tuple(warnings),
     )
 
@@ -340,9 +342,10 @@ def build_user_message(
         datetime.fromtimestamp(value.source.message_time, timezone(timedelta(hours=8))).isoformat()
         if value.source.message_time is not None else "未提供"
     )
+    nickname = json.dumps(value.sender_nickname, ensure_ascii=False) if value.sender_nickname else "未提供"
     # 仅在入轮时生成；工具循环与后续请求不重新生成时间或来源前缀。
     content: list[dict[str, Any]] = [{"type": "text", "text": (
-        f"[本轮元信息；随消息固定保存]\n发言者 QQ：{value.user_id}；"
+        f"发言者 QQ：{value.user_id}；QQ 昵称：{nickname}；"
         f"来源：{value.source.message_type}/{value.source.location_id}；"
         f"消息 ID：{value.source.message_id or '未提供'}；消息时间：{event_time}；"
         f"入口：{value.trigger.provider}；触发：{value.trigger.kind}。"
@@ -365,10 +368,10 @@ def build_user_message(
         elif part.kind == "at" and part.text == f"@{value.source.self_id}":
             continue
         else:
-            prefix = "[当前用户正文]\n" if part.kind == "text" and not part.quoted else ""
+            prefix = USER_BODY_PREFIX if part.kind == "text" and not part.quoted else ""
             content.append({"type": "text", "text": prefix + part.text})
     return {
-        "role": "user", "content": content, "source": value.source.record(),
+        "role": "user", "content": content, "body_text": value.text, "source": value.source.record(),
         "provider": value.trigger.provider, "trigger": value.trigger.kind,
         "images": image_ids,
     }

@@ -151,22 +151,22 @@ class SessionCommandTests(unittest.TestCase):
             )
             self.send.reset_mock()
             self.handle("查看历史对话")
-        snapshot.assert_called_once_with("101")
+        snapshot.assert_called_once_with("101", include_count=False)
         self.send.assert_called_once()
         self.assertEqual(self.send.call_args.kwargs["user_id"], "101")
         self.assertIsNone(self.send.call_args.kwargs["group_id"])
         self.assertIn("自己的历史", repr(self.send.call_args.args[0]))
 
     def test_owner_has_unlimited_rounds_and_other_user_sees_remaining_count(self):
-        with patch.object(state, "snapshot", return_value={"cnt": MAX_AI_TALK - 3}) as snapshot:
+        with patch.object(state, "get_count", return_value=MAX_AI_TALK - 3) as get_count:
             self.handle("查看剩余轮次", user="1")
-            snapshot.assert_not_called()
+            get_count.assert_not_called()
             self.send.assert_called_once_with(
                 [("text", "\n剩余对话次数：不限")], group_id=None, user_id="1", timeout=10.0,
             )
             self.send.reset_mock()
             self.handle("查看剩余轮次")
-        snapshot.assert_called_once_with("101")
+        get_count.assert_called_once_with("101")
         self.send.assert_called_once_with(
             [("text", "\n剩余对话次数：3")], group_id=None, user_id="101", timeout=10.0,
         )
