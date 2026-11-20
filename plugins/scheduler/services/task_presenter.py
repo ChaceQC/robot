@@ -6,13 +6,11 @@ from plugins.scheduler.services.task_models import ScheduledTask, TaskType
 
 
 def format_task_list(tasks: dict[int, ScheduledTask]) -> str:
-    if not tasks or len(tasks) == 1:
+    if not tasks:
         return "没有定时任务。\n"
 
     result = "定时任务列表:\n"
     for task_id, task in tasks.items():
-        if task_id == 0:
-            continue
         result += (
             f"ID: {task_id} | {_type_info(task)} | 状态: {task.status.name} | "
             f"执行次数: {_count_info(task)} | 下次执行: {_next_run_str(task)}\n"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ class LoadedPlugin:
     path: Path
     commands: int
     load_time: float
+    cleanup: Callable[[], None] | None = None
 
 
 @dataclass(slots=True)

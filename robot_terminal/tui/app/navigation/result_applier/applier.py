@@ -9,6 +9,7 @@ class RuntimeNavigationResultApplier:
     @staticmethod
     def apply(app: object, result: TuiNavigationActionResult) -> None:
         app.apply_navigation_state(result.state)
+        app.refresh_bindings()
         if result.refresh == "current":
             app.refresh_current()
         elif result.refresh == "table":

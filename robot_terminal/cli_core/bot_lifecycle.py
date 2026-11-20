@@ -30,8 +30,8 @@ class BotLifecycleController:
 
     def start(self) -> None:
         with self.bot_lock:
-            if self.bot_thread and self.bot_thread.is_alive() and self.bot and self.bot.running:
-                self.console.print("[yellow]Bot 已在后台运行[/yellow]")
+            if self.bot_thread and self.bot_thread.is_alive():
+                self.console.print("[yellow]上一轮 Bot 线程仍在运行[/yellow]")
                 return
 
             robot_logger.set_console_enabled(False)
@@ -82,6 +82,9 @@ class BotLifecycleController:
     def restart(self) -> None:
         self.console.print("[cyan]正在重启 Bot，并重新加载 bot/插件代码...[/cyan]")
         self.stop(silent=True)
+        if self.bot_thread is not None:
+            self.console.print("[yellow]Bot 仍在退出中，等待停止后再重启[/yellow]")
+            return
         self.runtime_reloader.reload()
         self.start()
 

@@ -83,9 +83,6 @@ class TerminalTableService:
     def ai_del(self, user_id: str) -> None:
         self.actions.ai_del(user_id)
 
-    def schedule_clear(self) -> None:
-        self.actions.schedule_clear()
-
     def editable_fields(self, table: str) -> list[str]:
         return self.crud.editable_fields(table)
 

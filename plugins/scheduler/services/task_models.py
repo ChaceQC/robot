@@ -80,9 +80,9 @@ class ScheduledTask:
             target_dt = datetime.combine(target_date, target_time)
             self.next_run = time.mktime(target_dt.timetuple())
 
-    def execute(self, scheduler) -> None:
+    def execute(self, scheduler, stop_event: threading.Event | None = None) -> None:
         with self._lock:
-            if self.status != TaskStatus.ACTIVE:
+            if self.status != TaskStatus.ACTIVE or (stop_event is not None and stop_event.is_set()):
                 return
 
         try:
@@ -97,7 +97,7 @@ class ScheduledTask:
                 return
             if self.status == TaskStatus.ACTIVE:
                 self.calculate_next_run()
-                self.schedule(scheduler)
+                self.schedule(scheduler, stop_event)
 
     def cancel(self, scheduler) -> None:
         with self._lock:
@@ -108,11 +108,11 @@ class ScheduledTask:
                 except ValueError:
                     pass
 
-    def schedule(self, scheduler) -> None:
+    def schedule(self, scheduler, stop_event: threading.Event | None = None) -> None:
         with self._lock:
-            if self.status != TaskStatus.ACTIVE:
+            if self.status != TaskStatus.ACTIVE or (stop_event is not None and stop_event.is_set()):
                 return
-            self.event = scheduler.enterabs(self.next_run, 1, self.execute, (scheduler,))
+            self.event = scheduler.enterabs(self.next_run, 1, self.execute, (scheduler, stop_event))
 
     def to_dict(self) -> dict[str, Any]:
         return {

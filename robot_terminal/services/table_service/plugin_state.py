@@ -33,7 +33,9 @@ class TerminalPluginStateTableService:
             dict(row)
             for row in self.conn.execute(
                 f"""
-                SELECT name, enabled, reload_requested, last_status, last_error, updated_at
+                SELECT name, enabled, reload_requested,
+                       CASE WHEN last_status IN ('enabled', 'reload_requested') THEN 'unknown' ELSE last_status END AS last_status,
+                       last_error, updated_at
                 FROM plugin_state
                 WHERE name IN ({placeholders})
                 ORDER BY name
@@ -58,7 +60,9 @@ class TerminalPluginStateTableService:
             dict(row)
             for row in self.conn.execute(
                 """
-                SELECT plugin_name, feature_name, enabled, reload_requested, last_status, last_error, updated_at
+                SELECT plugin_name, feature_name, enabled, reload_requested,
+                       CASE WHEN last_status IN ('enabled', 'reload_requested') THEN 'unknown' ELSE last_status END AS last_status,
+                       last_error, updated_at
                 FROM plugin_feature_state
                 ORDER BY plugin_name, feature_name
                 LIMIT ?

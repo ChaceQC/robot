@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from robot_core.observability import logger
 from robot_core.plugins.domain.models import LoadedPlugin
+
+
+log = logger.get_logger("plugin_runtime")
 
 
 class PluginRuntimeRegistry:
@@ -28,9 +32,15 @@ class PluginRuntimeRegistry:
 
     def remove(self, plugin_name: str) -> int:
         removed = self.bot.remove_plugin_commands(plugin_name)
+        plugin = next((item for item in self._loaded if item.name == plugin_name), None)
         self._loaded = [item for item in self._loaded if item.name != plugin_name]
         self.loaded_names.discard(plugin_name)
         self.registered_names.discard(plugin_name)
+        if plugin is not None and plugin.cleanup is not None:
+            try:
+                plugin.cleanup()
+            except Exception:
+                log.exception("插件停止失败 name=%s", plugin_name)
         return removed
 
     def add(self, loaded: LoadedPlugin) -> None:

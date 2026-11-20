@@ -13,7 +13,7 @@ log = logger.get_logger("plugin_runtime")
 class PluginLoadStateService:
     """插件加载状态服务。
 
-    只负责插件启停/重载状态处理、旧命令移除和加载结果落库。
+    负责插件启停和重载状态处理，以及保存加载结果。
     """
 
     def __init__(self, bot: Any) -> None:
@@ -25,8 +25,7 @@ class PluginLoadStateService:
             self.mark_disabled(plugin)
             return False
 
-        if state["reload_requested"] or self.bot.storage.plugin_has_feature_reload(plugin.name):
-            self.bot.remove_plugin_commands(plugin.name)
+        if state["reload_requested"]:
             self.bot.storage.clear_plugin_reload(plugin.name)
         return True
 

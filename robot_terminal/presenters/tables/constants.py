@@ -14,3 +14,12 @@ TABLE_ORDER = [
     "kv_store",
     "meta",
 ]
+
+PLUGIN_TABLES = {"plugin_state", "plugin_features"}
+
+PLUGIN_STATUS_LABELS = {
+    "enabled": "配置启用",
+    "reload_requested": "重载请求",
+    "last_status": "最近运行结果",
+    "last_error": "最近运行错误",
+}

@@ -62,19 +62,16 @@ class PluginFeatureStateRepository(SQLiteRepository):
         }
 
     def set_plugin_feature_enabled(self, plugin_name: str, feature_name: str, enabled: bool) -> None:
-        status = "enabled" if enabled else "disabled"
         with self.lock, self.conn:
             self.conn.execute(
                 """
-                INSERT INTO plugin_feature_state(plugin_name, feature_name, enabled, reload_requested, last_status, last_error, updated_at)
-                VALUES(?, ?, ?, 0, ?, '', ?)
+                INSERT INTO plugin_feature_state(plugin_name, feature_name, enabled, updated_at)
+                VALUES(?, ?, ?, ?)
                 ON CONFLICT(plugin_name, feature_name) DO UPDATE SET
                     enabled=excluded.enabled,
-                    last_status=excluded.last_status,
-                    last_error='',
                     updated_at=excluded.updated_at
                 """,
-                (plugin_name, feature_name, 1 if enabled else 0, status, self.now()),
+                (plugin_name, feature_name, 1 if enabled else 0, self.now()),
             )
         self._request_plugin_reload(plugin_name)
 
@@ -82,11 +79,10 @@ class PluginFeatureStateRepository(SQLiteRepository):
         with self.lock, self.conn:
             self.conn.execute(
                 """
-                INSERT INTO plugin_feature_state(plugin_name, feature_name, enabled, reload_requested, last_status, last_error, updated_at)
-                VALUES(?, ?, 1, 1, 'reload_requested', '', ?)
+                INSERT INTO plugin_feature_state(plugin_name, feature_name, reload_requested, updated_at)
+                VALUES(?, ?, 1, ?)
                 ON CONFLICT(plugin_name, feature_name) DO UPDATE SET
                     reload_requested=1,
-                    last_status='reload_requested',
                     updated_at=excluded.updated_at
                 """,
                 (plugin_name, feature_name, self.now()),

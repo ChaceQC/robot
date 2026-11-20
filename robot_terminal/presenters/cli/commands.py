@@ -38,7 +38,7 @@ CLI_COMMAND_HINTS = {
     "status": "无参数：查看 bot 状态",
     "messages": "无参数：进入 message 实时日志 TUI；TUI 内按 o 看 command，按 a 看 all",
     "command": "无参数：进入 command 实时日志 TUI；TUI 内按 m 看 messages，按 a 看 all",
-    "plugin": "无参数：进入插件管理 TUI；TUI 内 e 启停、l 重载、c 清除重载标记",
+    "plugin": "无参数：进入插件管理 TUI；TUI 内 e 修改启用配置、l 请求重载、c 清除重载标记",
     "tables": "无参数：列出可管理表名",
     "help": "无参数：显示帮助",
     "clear": "无参数：清屏",

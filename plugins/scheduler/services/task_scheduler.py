@@ -14,8 +14,8 @@ class TaskScheduler:
     def __init__(self) -> None:
         self.scheduler = sched.scheduler(time.time, time.sleep)
         self.tasks: dict[int, ScheduledTask] = {}
-        self.next_id = 0
-        self.running = False
+        self.next_id = 1
+        self._stop_event = threading.Event()
         self.thread: threading.Thread | None = None
         self.function_registry: dict[str, Callable] = {}
         self.state_store = SchedulerStateStore()
@@ -60,7 +60,7 @@ class TaskScheduler:
         self.next_id += 1
         task = ScheduledTask(task_id, task_type, function, args, kwargs, interval_seconds, count, daily_time, weekly_day, weekly_time)
         self.tasks[task_id] = task
-        task.schedule(self.scheduler)
+        task.schedule(self.scheduler, self._stop_event)
         self.save_tasks()
         return task
 
@@ -91,7 +91,7 @@ class TaskScheduler:
             return False
         task.status = TaskStatus.ACTIVE
         task.calculate_next_run()
-        task.schedule(self.scheduler)
+        task.schedule(self.scheduler, self._stop_event)
         self.save_tasks()
         return True
 
@@ -100,53 +100,57 @@ class TaskScheduler:
         self.save_tasks()
 
     def start(self) -> None:
-        if self.running:
+        if self.thread is not None:
             return
-        self.running = True
-        self.thread = threading.Thread(target=self._run_scheduler)
-        self.thread.daemon = True
-        self.thread.start()
+        self._stop_event.clear()
+        # The periodic save does not consume a business task ID.
+        saver = ScheduledTask(0, TaskType.INTERVAL, self.save_tasks, interval_seconds=10)
+        saver.schedule(self.scheduler, self._stop_event)
+        thread = threading.Thread(target=self._run_scheduler, daemon=True)
+        thread.start()
+        self.thread = thread
 
     def _run_scheduler(self) -> None:
-        while self.running:
+        while not self._stop_event.is_set():
+            delay = None
             try:
-                self.scheduler.run()
+                delay = self.scheduler.run(blocking=False)
             except Exception as e:
                 print(f"调度器错误: {e}")
-            time.sleep(1)
+            self._stop_event.wait(1 if delay is None else min(delay, 1))
 
     def stop(self) -> None:
-        self.running = False
+        if self.thread is None:
+            return
+        self._stop_event.set()
+        self.thread.join()
+        self.thread = None
         for event in self.scheduler.queue:
-            try:
-                self.scheduler.cancel(event)
-            except ValueError:
-                pass
+            self.scheduler.cancel(event)
+        self.save_tasks()
 
     def save_tasks(self, filename=None) -> None:
         self.state_store.save(self.next_id, self.tasks)
 
     def load_tasks(self, filename=None) -> None:
         tasks_data = self.state_store.load()
-        if tasks_data is None:
-            self.add_interval_task(self.save_tasks, interval_seconds=10, count=None)
+        if not tasks_data:
             return
 
-        self.add_interval_task(self.save_tasks, interval_seconds=10, count=None)
-        self.next_id = int(tasks_data[0])
+        self.next_id = max(1, int(tasks_data[0]))
 
         for task_data in tasks_data[1:]:
             try:
+                if task_data["task_id"] == 0:
+                    continue
                 task = ScheduledTask.from_dict(task_data, self.function_registry)
                 self.tasks[task.task_id] = task
                 if task.status == TaskStatus.ACTIVE:
-                    task.schedule(self.scheduler)
+                    task.schedule(self.scheduler, self._stop_event)
                 if task.task_id >= self.next_id:
                     self.next_id = task.task_id + 1
             except Exception as e:
                 print(f"加载任务错误: {e}")
-
-        self.save_tasks()
 
     def list_tasks(self) -> str:
         return format_task_list(self.tasks)

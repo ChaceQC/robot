@@ -12,11 +12,7 @@ class SchedulerStateStore:
 
     def save(self, next_id: int, tasks: dict[int, ScheduledTask]) -> None:
         tasks_data: list[Any] = [next_id]
-        for task in tasks.values():
-            task_dict = task.to_dict()
-            if task_dict["task_id"] == 0:
-                continue
-            tasks_data.append(task_dict)
+        tasks_data.extend(task.to_dict() for task in tasks.values())
         self.storage.save_scheduler_state(tasks_data)
 
     def load(self) -> list[Any] | None:

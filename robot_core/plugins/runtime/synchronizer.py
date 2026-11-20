@@ -30,17 +30,17 @@ class PluginRuntimeSynchronizer:
         for plugin in plugins:
             state = self.bot.storage.get_plugin_state(plugin.name)
             is_loaded = registry.is_loaded(plugin.name)
-            has_commands = registry.has_commands(plugin.name)
 
             if not state["enabled"]:
                 if registry.is_active(plugin.name):
                     removed = registry.remove(plugin.name)
-                    self.bot.storage.update_plugin_status(plugin.name, "disabled", "")
                     log.info("运行期卸载插件 name=%s commands=%s", plugin.name, removed)
+                if state["last_status"] != "disabled":
+                    self.bot.storage.update_plugin_status(plugin.name, "disabled")
                 continue
 
-            reload_requested = state["reload_requested"] or self.bot.storage.plugin_has_feature_reload(plugin.name)
-            if reload_requested or not is_loaded:
+            reload_requested = state["reload_requested"]
+            if reload_requested or (not is_loaded and state["last_status"] != "failed"):
                 if registry.is_active(plugin.name):
                     registry.remove(plugin.name)
                 log.info("运行期加载/重载插件 name=%s reload=%s loaded_before=%s", plugin.name, reload_requested, is_loaded)

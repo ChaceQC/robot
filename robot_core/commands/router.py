@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from threading import Lock
 
 from robot_core.commands.matchers import CommandMatcherRegistry
 from robot_core.observability import logger
@@ -99,6 +100,7 @@ class CommandRouter:
         self._use_index = matcher_registry is None
         self.entries: list[CommandEntry] = []
         self.index = _CommandIndex()
+        self._index_lock = Lock()
 
     def add(
         self,
@@ -120,15 +122,17 @@ class CommandRouter:
             plugin=plugin,
             feature=feature,
         )
-        self.entries.append(entry)
-        self.index.add(entry, len(self.entries) - 1)
+        with self._index_lock:
+            self.entries.append(entry)
+            self.index.add(entry, len(self.entries) - 1)
 
     def remove_plugin_commands(self, plugin: str) -> int:
-        before = len(self.entries)
-        self.entries = [entry for entry in self.entries if entry.plugin != plugin]
-        removed = before - len(self.entries)
-        if removed:
-            self.index.rebuild(self.entries)
+        with self._index_lock:
+            before = len(self.entries)
+            self.entries = [entry for entry in self.entries if entry.plugin != plugin]
+            removed = before - len(self.entries)
+            if removed:
+                self.index.rebuild(self.entries)
         if removed:
             log.info("已移除插件命令 plugin=%s count=%s", plugin, removed)
         return removed
@@ -138,7 +142,8 @@ class CommandRouter:
             return []
 
         matched: list[CommandEntry] = []
-        candidates = self.index.candidates(msg) if self._use_index else self.entries
+        with self._index_lock:
+            candidates = self.index.candidates(msg) if self._use_index else list(self.entries)
         for entry in candidates:
             if not self.matcher_registry.matches(entry, msg):
                 continue

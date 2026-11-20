@@ -5,6 +5,7 @@ from typing import Any
 from textual.widgets import DataTable
 
 from robot_terminal.presenters.tables import TablePresenter
+from robot_terminal.presenters.tables.constants import PLUGIN_STATUS_LABELS, PLUGIN_TABLES
 from robot_terminal.tui_core.tables.renderer.business.configurator import BusinessTableConfigurator
 
 
@@ -34,8 +35,9 @@ class BusinessTableRenderer:
         self.configurator.configure(data)
         data.clear(columns=True)
         columns = self.table_presenter.columns_for(table_name, rows)
+        labels = PLUGIN_STATUS_LABELS if table_name in PLUGIN_TABLES else {}
         for column in columns:
-            data.add_column(column, key=column)
+            data.add_column(labels.get(column, column), key=column)
         for idx, row in enumerate(rows):
             data.add_row(*self.table_presenter.row_cells(table_name, row, columns), key=str(idx))
         setattr(data, self._TABLE_NAME_ATTRIBUTE, table_name)

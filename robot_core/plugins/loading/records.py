@@ -24,10 +24,15 @@ class PluginLoadRecords:
             self.failed.append(result)
 
     def record_failures(self, failures: list[FailedPlugin]) -> None:
-        self.failed.extend(failures)
+        if failures:
+            latest = {failure.name: failure for failure in self.failed}
+            latest.update((failure.name, failure) for failure in failures)
+            self.failed = list(latest.values())
 
     def replace_loaded(self, loaded: list[LoadedPlugin]) -> None:
         self.loaded = list(loaded)
+        loaded_names = {plugin.name for plugin in loaded}
+        self.failed = [failure for failure in self.failed if failure.name not in loaded_names]
 
     def log_summary(self) -> None:
         log.info("插件加载完成 success=%s failed=%s", len(self.loaded), len(self.failed))

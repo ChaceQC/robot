@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-from robot_core.plugins.registration.features import setup_feature_modules
+from collections.abc import Callable
+
+from plugins.scheduler.features.controller import SchedulerController
 from plugins.scheduler.features import scheduler
 
 
-FEATURES = [
-    scheduler,
-]
-
-
-setup = setup_feature_modules(FEATURES)
+def setup(context) -> Callable[[], None]:
+    controller = SchedulerController()
+    controller.scheduler.load_tasks()
+    scheduler.register(context, controller)
+    controller.scheduler.start()
+    return controller.scheduler.stop

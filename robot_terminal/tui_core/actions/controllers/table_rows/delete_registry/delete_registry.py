@@ -16,7 +16,6 @@ class BusinessTableDeleteRegistry:
         self.handlers: dict[str, DeleteHandler] = {
             "auto_apply_refusals": self._delete_auto_apply_refusal,
             "ai_sessions": self._delete_ai_session,
-            "scheduled_state": self._delete_scheduled_state,
             "usage_counters": self._delete_usage_counter,
             "feature_items": self._delete_feature_item,
             "permission_subjects": self._delete_permission_subject,
@@ -34,9 +33,6 @@ class BusinessTableDeleteRegistry:
 
     def _delete_ai_session(self, row: dict[str, Any]) -> None:
         self.db.ai_del(str(row["user_id"]))
-
-    def _delete_scheduled_state(self, row: dict[str, Any]) -> None:
-        self.db.schedule_clear()
 
     def _delete_usage_counter(self, row: dict[str, Any]) -> None:
         self.db.counter_del(str(row["namespace"]), str(row["subject_id"]))

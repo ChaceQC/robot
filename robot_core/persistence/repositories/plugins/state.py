@@ -33,27 +33,24 @@ class PluginCoreStateRepository(SQLiteRepository):
         }
 
     def set_plugin_enabled(self, name: str, enabled: bool) -> None:
-        status = "enabled" if enabled else "disabled"
         with self.lock, self.conn:
             self.conn.execute(
                 """
-                INSERT INTO plugin_state(name, enabled, reload_requested, last_status, last_error, updated_at)
-                VALUES(?, ?, 0, ?, '', ?)
+                INSERT INTO plugin_state(name, enabled, updated_at)
+                VALUES(?, ?, ?)
                 ON CONFLICT(name) DO UPDATE SET
                     enabled=excluded.enabled,
-                    last_status=excluded.last_status,
-                    last_error='',
                     updated_at=excluded.updated_at
                 """,
-                (name, 1 if enabled else 0, status, self.now()),
+                (name, 1 if enabled else 0, self.now()),
             )
 
     def request_plugin_reload(self, name: str) -> None:
         with self.lock, self.conn:
             self.conn.execute(
                 """
-                INSERT INTO plugin_state(name, enabled, reload_requested, last_status, last_error, updated_at)
-                VALUES(?, 1, 1, 'reload_requested', '', ?)
+                INSERT INTO plugin_state(name, reload_requested, updated_at)
+                VALUES(?, 1, ?)
                 ON CONFLICT(name) DO UPDATE SET reload_requested=1, updated_at=excluded.updated_at
                 """,
                 (name, self.now()),
@@ -76,7 +73,6 @@ class PluginCoreStateRepository(SQLiteRepository):
                 ON CONFLICT(name) DO UPDATE SET
                     last_status=excluded.last_status,
                     last_error=excluded.last_error,
-                    reload_requested=0,
                     updated_at=excluded.updated_at
                 """,
                 (name, 1 if state["enabled"] else 0, status, error, self.now()),

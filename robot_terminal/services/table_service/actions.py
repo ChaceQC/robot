@@ -46,7 +46,3 @@ class TerminalTableActionService:
     def ai_del(self, user_id: str) -> None:
         with self.conn:
             self.conn.execute("DELETE FROM ai_sessions WHERE user_id=?", (user_id,))
-
-    def schedule_clear(self) -> None:
-        with self.conn:
-            self.conn.execute("DELETE FROM scheduled_state")

@@ -3,13 +3,10 @@ from __future__ import annotations
 from plugins.scheduler.features.controller import SchedulerController
 
 
-scheduler_controller = SchedulerController()
-
-
-def register(context):
+def register(context, controller: SchedulerController) -> None:
     context.command(
         context.CmdType.text,
-        scheduler_controller.to_open,
+        controller.to_open,
         "#定时消息",
         context.Permission.owner,
         feature="scheduler",

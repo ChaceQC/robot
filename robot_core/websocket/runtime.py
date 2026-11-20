@@ -84,7 +84,6 @@ class WebSocketRuntime:
     async def start(self) -> None:
         self.loop = asyncio.get_running_loop()
         self._running = True
-        self._stop_requested.clear()
         self._reconnect_requested.clear()
         self.startup_reporter.report()
         reconnect_attempt = 0

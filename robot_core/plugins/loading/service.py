@@ -34,7 +34,7 @@ class PluginLoadService:
         self.dependency_guard = PluginDependencyGuard(dependency_resolver)
         self.setup_executor = PluginSetupExecutor(bot=bot, module_importer=module_importer)
 
-    def load(self, plugin: PluginSpec) -> PluginLoadResult:
+    def load(self, plugin: PluginSpec, *, auto_install_dependencies: bool = False) -> PluginLoadResult:
         if not self.state_service.prepare(plugin):
             return None
 
@@ -42,7 +42,7 @@ class PluginLoadService:
         try:
             loaded = self.dependency_guard.run(
                 plugin=plugin,
-                auto_install_enabled=self.bot.auto_install_dependencies,
+                auto_install_enabled=auto_install_dependencies,
                 operation=lambda: self.setup_executor.execute(plugin=plugin, module_name=module_name),
             )
             return self.state_service.mark_loaded(loaded)

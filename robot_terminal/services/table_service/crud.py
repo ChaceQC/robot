@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from robot_core.persistence.storage import SQLiteStorage
-from robot_terminal.services.shared import BUSINESS_TABLES
 from robot_terminal.services.table_service.schema import TerminalTableSchemaGuard
 
 
@@ -73,30 +72,6 @@ CRUD_TABLES: dict[str, CrudTableSpec] = {
         blob_fields=frozenset({"messages"}),
         update_now_fields=("updated_at",),
         defaults={"cnt": "0", "sent": "0", "received": "0", "messages": "[]"},
-    ),
-    "scheduled_state": CrudTableSpec(
-        storage_table="scheduled_state",
-        primary_keys=("key",),
-        editable_fields=("key", "value"),
-        blob_fields=frozenset({"value"}),
-        update_now_fields=("updated_at",),
-        defaults={"key": "tasks", "value": "[]"},
-    ),
-    "plugin_state": CrudTableSpec(
-        storage_table="plugin_state",
-        primary_keys=("name",),
-        editable_fields=("name", "enabled", "reload_requested", "last_status", "last_error"),
-        int_fields=frozenset({"enabled", "reload_requested"}),
-        update_now_fields=("updated_at",),
-        defaults={"enabled": "1", "reload_requested": "0", "last_status": "unknown", "last_error": ""},
-    ),
-    "plugin_features": CrudTableSpec(
-        storage_table="plugin_feature_state",
-        primary_keys=("plugin_name", "feature_name"),
-        editable_fields=("plugin_name", "feature_name", "enabled", "reload_requested", "last_status", "last_error"),
-        int_fields=frozenset({"enabled", "reload_requested"}),
-        update_now_fields=("updated_at",),
-        defaults={"enabled": "1", "reload_requested": "0", "last_status": "unknown", "last_error": ""},
     ),
     "kv_store": CrudTableSpec(
         storage_table="kv_store",
@@ -267,7 +242,6 @@ class TerminalTableCrudService:
 
     @staticmethod
     def _quote(identifier: str) -> str:
-        if identifier not in BUSINESS_TABLES and identifier != "plugin_feature_state":
-            if not identifier.replace("_", "").isalnum():
-                raise ValueError(f"非法标识符：{identifier}")
+        if not identifier.replace("_", "").isalnum():
+            raise ValueError(f"非法标识符：{identifier}")
         return '"' + identifier.replace('"', '""') + '"'

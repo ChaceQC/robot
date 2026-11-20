@@ -27,7 +27,7 @@ PERMISSION_DEFAULTS = {
 }
 
 PLUGIN_DEFAULTS = {
-    "auto_install_dependencies": True,
+    "auto_install_dependencies": False,
 }
 
 LOGGING_DEFAULTS = {

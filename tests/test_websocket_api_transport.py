@@ -8,8 +8,9 @@ import threading
 import unittest
 from dataclasses import dataclass
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from robot_core.application.services import BotPluginCoordinator
 from robot_core.foundation.exceptions import CaptExceptions
 from robot_core.websocket.api_transport import WebSocketApiTransport
 from robot_core.websocket.runtime import WebSocketRuntime
@@ -234,15 +235,18 @@ class WebSocketSendServiceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WebSocketReceiveLoopTests(unittest.IsolatedAsyncioTestCase):
-    async def test_api_response_is_not_submitted_to_message_pipeline(self) -> None:
+    async def test_api_response_is_handled_during_plugin_sync(self) -> None:
         stop_requested = threading.Event()
+        sync_started = threading.Event()
+        finish_sync = threading.Event()
+
+        def slow_plugin_sync() -> None:
+            sync_started.set()
+            finish_sync.wait()
 
         class FakeHost:
             def __init__(self) -> None:
                 self.received: list[str] = []
-
-            def sync_plugins(self, *, force: bool = False) -> None:
-                return None
 
             def process_pipeline(self, raw_json: str) -> None:
                 self.received.append(raw_json)
@@ -262,14 +266,23 @@ class WebSocketReceiveLoopTests(unittest.IsolatedAsyncioTestCase):
 
         host = FakeHost()
         api_transport = FakeApiTransport()
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-            receive_loop = WebSocketReceiveLoop(
-                host,
-                executor,
-                stop_requested,
-                api_transport,  # type: ignore[arg-type]
-            )
-            await receive_loop.run(FakeWebSocket(), asyncio.get_running_loop())  # type: ignore[arg-type]
+        coordinator = BotPluginCoordinator(host, "plugins", sync_interval=0.01)
+        coordinator.manager = Mock()
+        coordinator.manager.sync_runtime.side_effect = slow_plugin_sync
+        coordinator.start()
+        try:
+            self.assertTrue(await asyncio.to_thread(sync_started.wait, 2))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                receive_loop = WebSocketReceiveLoop(
+                    host,
+                    executor,
+                    stop_requested,
+                    api_transport,  # type: ignore[arg-type]
+                )
+                await receive_loop.run(FakeWebSocket(), asyncio.get_running_loop())  # type: ignore[arg-type]
+        finally:
+            finish_sync.set()
+            coordinator.shutdown()
 
         self.assertEqual(
             api_transport.received,

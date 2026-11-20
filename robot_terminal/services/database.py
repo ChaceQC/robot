@@ -78,9 +78,6 @@ class DbManager:
     def ai_del(self, user_id: str) -> None:
         self.table_service.ai_del(user_id)
 
-    def schedule_clear(self) -> None:
-        self.table_service.schedule_clear()
-
     def editable_fields(self, table: str) -> list[str]:
         return self.table_service.editable_fields(table)
 

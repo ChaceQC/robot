@@ -11,6 +11,7 @@ from robot_core.plugins.discovery.service import PluginDiscoveryService
 from robot_core.plugins.domain.models import FailedPlugin, LoadedPlugin, PluginSpec
 from robot_core.plugins.loading.records import PluginLoadRecords
 from robot_core.plugins.loading.service import PluginLoadResult, PluginLoadService
+from robot_core.plugins.runtime.registry import PluginRuntimeRegistry
 from robot_core.plugins.runtime.synchronizer import PluginRuntimeSynchronizer
 
 
@@ -59,9 +60,15 @@ class PluginManager:
         return plugins
 
     def load_one(self, plugin: PluginSpec) -> PluginLoadResult:
-        result = self.loader_service.load(plugin)
+        result = self.loader_service.load(plugin, auto_install_dependencies=self.bot.auto_install_dependencies)
         self.records.record(result)
         return result
+
+    def shutdown(self) -> None:
+        registry = PluginRuntimeRegistry(self.bot, self.loaded)
+        for plugin in reversed(self.loaded):
+            registry.remove(plugin.name)
+        self.records.replace_loaded([])
 
     @property
     def loaded(self) -> list[LoadedPlugin]:

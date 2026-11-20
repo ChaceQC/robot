@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import time
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +19,9 @@ class BotPluginCoordinator:
         self.plugin_dir = Path(plugin_dir)
         self.sync_interval = sync_interval
         self.manager: PluginManager | None = None
-        self._last_sync = 0.0
+        self._stop_requested = threading.Event()
+        self._lifecycle_lock = threading.Lock()
+        self._sync_thread: threading.Thread | None = None
 
     def load_plugins(self, plugin_dir: str | Path | None = None) -> PluginManager:
         if plugin_dir is not None:
@@ -28,14 +30,29 @@ class BotPluginCoordinator:
         self.manager.load_all()
         return self.manager
 
-    def sync_plugins(self, *, force: bool = False) -> None:
-        if self.manager is None:
-            return
-        now = time.monotonic()
-        if not force and now - self._last_sync < self.sync_interval:
-            return
-        self._last_sync = now
-        try:
-            self.manager.sync_runtime()
-        except Exception as exc:
-            log.exception("运行期同步插件状态失败: %s", exc)
+    def start(self) -> None:
+        with self._lifecycle_lock:
+            if self.manager is None or self._stop_requested.is_set():
+                return
+            self._sync_thread = threading.Thread(
+                target=self._sync_loop, args=(self.manager,), name="robot-plugin-sync", daemon=True,
+            )
+            self._sync_thread.start()
+
+    def _sync_loop(self, manager: PluginManager) -> None:
+        while not self._stop_requested.wait(self.sync_interval):
+            try:
+                manager.sync_runtime()
+            except Exception as exc:
+                log.exception("运行期同步插件状态失败: %s", exc)
+
+    def shutdown(self) -> None:
+        with self._lifecycle_lock:
+            if self._stop_requested.is_set():
+                return
+            self._stop_requested.set()
+            if self._sync_thread is not None:
+                self._sync_thread.join()
+                self._sync_thread = None
+            if self.manager is not None:
+                self.manager.shutdown()

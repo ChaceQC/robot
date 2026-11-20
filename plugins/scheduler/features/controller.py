@@ -27,8 +27,6 @@ class SchedulerController:
         self.scheduler.register_function(delivery.to_group)
         self.scheduler.register_function(delivery.to_users)
         self.scheduler.register_function(delivery.to_groups)
-        self.scheduler.load_tasks()
-        self.scheduler.start()
 
     def set_task(self, task_type: int, func: Callable, args: tuple, set_time: str, set_times: int) -> None:
         if task_type == self.TaskTypes.Interval:

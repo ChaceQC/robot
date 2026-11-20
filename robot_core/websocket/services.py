@@ -33,9 +33,6 @@ class BotRuntimeHost(Protocol):
     def process_pipeline(self, raw_json: str) -> None:
         ...
 
-    def sync_plugins(self, *, force: bool = False) -> None:
-        ...
-
 
 @dataclass(slots=True)
 class WebSocketSendItem:
@@ -170,7 +167,6 @@ class WebSocketReceiveLoop:
 
     async def run(self, websocket: websockets.ClientConnection, loop: asyncio.AbstractEventLoop) -> None:
         while not self.stop_requested.is_set():
-            self.host.sync_plugins()
             try:
                 raw_message = await asyncio.wait_for(websocket.recv(), timeout=0.5)
             except asyncio.TimeoutError:

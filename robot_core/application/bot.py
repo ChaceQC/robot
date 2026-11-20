@@ -40,17 +40,24 @@ class Bot(Command):
         elif result == "accepted":
             self.websocket_runtime.mark_recovered()
 
-    def sync_plugins(self, *, force: bool = False) -> None:
-        self.plugin_coordinator.sync_plugins(force=force)
-
     def run(self) -> None:
         try:
+            self.plugin_coordinator.start()
             self.websocket_runtime.run()
         finally:
             self.shutdown()
 
     def stop(self) -> None:
-        self.websocket_runtime.stop()
+        try:
+            self.plugin_coordinator.shutdown()
+        finally:
+            self.websocket_runtime.stop()
+
+    def shutdown(self) -> None:
+        try:
+            self.plugin_coordinator.shutdown()
+        finally:
+            super().shutdown()
 
     @property
     def running(self) -> bool:
