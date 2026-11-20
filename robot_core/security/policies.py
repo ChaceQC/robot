@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
-from robot_napcat.message import Message
+from robot_core.events.model import Event
 
 
 class PermissionConfigPort(Protocol):
@@ -58,7 +58,7 @@ class AccessListPolicy:
         self.storage = storage
         self.config = config
 
-    def decide(self, msg: Message) -> PermissionDecision:
+    def decide(self, msg: Event) -> PermissionDecision:
         user_id = str(msg.user_id or "")
         group_id = str(msg.group_id or "")
 

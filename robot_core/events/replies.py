@@ -11,6 +11,7 @@ from robot_napcat.message_parts.reply_resolution import (
     REPLY_RESOLUTION_ERROR_KEY,
     RESOLVED_REPLY_MESSAGE_KEY,
 )
+from robot_napcat.reply_parts.lookup_services import GET_MSG_CACHE_TTL_SECONDS
 
 
 log = logger.get_logger("message_service")
@@ -23,78 +24,63 @@ class ReplyMessageLookupPort(Protocol):
 
 
 class MessageReplyResolver:
-    """递归补齐 reply 段引用的原消息。
+    """复用 Reply 的消息缓存，按需读取当前会话内的直接引用。"""
 
-    `Reply.get_msg()` 底层已有 TTL 缓存；这里只负责在一条事件内递归解析并把结果
-    写回 reply segment，避免日志格式化阶段再创建新的 Reply/HTTP 客户端。
-    """
-
-    def __init__(self, lookup: ReplyMessageLookupPort, *, max_depth: int = 5) -> None:
+    def __init__(self, lookup: ReplyMessageLookupPort) -> None:
         self.lookup = lookup
-        self.max_depth = max_depth
 
-    def enrich(self, msg: Message) -> None:
-        if not msg.is_message:
+    def remember(self, msg: Message) -> None:
+        if not msg.is_message or not msg.message_id:
             return
-        event = msg.event_data
-        self._cache_event(msg.message_id, event)
-        self._resolve_segments(
-            msg.messages,
-            parent_event=event,
-            depth=0,
-            seen=set(),
-        )
+        cache = getattr(self.lookup, "cache", None)
+        if cache is not None:
+            cache.set((Api.get_msg, msg.message_id), msg.event_data, ttl=GET_MSG_CACHE_TTL_SECONDS)
 
-    def _resolve_segments(
-        self,
-        segments: list[dict[str, Any]],
-        *,
-        parent_event: dict[str, Any],
-        depth: int,
-        seen: set[str],
-    ) -> None:
-        if depth >= self.max_depth:
-            return
-        for segment in segments:
-            if segment.get("type") != Type.Msg.reply:
-                continue
-            data = segment.get("data")
-            if not isinstance(data, dict):
-                continue
-            self._resolve_one(data, parent_event=parent_event, depth=depth, seen=seen)
+    def resolve(self, msg: Message, reply_data: dict[str, Any]) -> tuple[dict[str, Any] | None, bool]:
+        """返回引用内容，以及查询是否抛出异常。"""
+        event = reply_data.get(RESOLVED_REPLY_MESSAGE_KEY)
+        prefilled = isinstance(event, dict)
+        if not prefilled:
+            if reply_data.get(REPLY_RESOLUTION_ERROR_KEY):
+                return None, True
+            message_id = MessageValueNormalizer.as_str(reply_data.get("id")).strip()
+            if not message_id:
+                return None, False
+            try:
+                event = self.lookup.get_msg(message_id)
+            except Exception as exc:
+                log.debug("查询回复消息失败 message_id=%s error=%s", message_id, exc)
+                return None, True
+            if not isinstance(event, dict) or not event:
+                return None, False
 
-    def _resolve_one(
-        self,
-        data: dict[str, Any],
-        *,
-        parent_event: dict[str, Any],
-        depth: int,
-        seen: set[str],
-    ) -> None:
-        message_id = MessageValueNormalizer.as_str(data.get("id")).strip()
-        if not message_id:
-            return
-        if message_id in seen:
-            data[REPLY_RESOLUTION_ERROR_KEY] = "递归引用"
-            return
+        if not self._same_conversation(msg, event):
+            return None, False
+        if prefilled:
+            return event, False
+        return self._normalize_reply_event(event, parent_event=msg.event_data), False
 
-        try:
-            raw_reply = self.lookup.get_msg(message_id)
-        except Exception as exc:
-            data[REPLY_RESOLUTION_ERROR_KEY] = str(exc)
-            log.debug("查询回复消息失败 message_id=%s error=%s", message_id, exc)
-            return
-        if not isinstance(raw_reply, dict) or not raw_reply:
-            return
+    @staticmethod
+    def _same_conversation(msg: Message, event: dict[str, Any]) -> bool:
+        message_type = Type.MsgAttr.group if msg.is_group else Type.MsgAttr.private
+        reply_type = event.get("message_type")
+        if reply_type and reply_type != message_type:
+            return False
+        group_id = MessageValueNormalizer.as_str(event.get("group_id"))
+        if group_id not in {"", "0", msg.group_id}:
+            return False
+        if msg.is_group:
+            return True
 
-        reply_event = self._normalize_reply_event(raw_reply, parent_event=parent_event)
-        self._cache_event(message_id, reply_event)
-        data[RESOLVED_REPLY_MESSAGE_KEY] = reply_event
-        self._resolve_segments(
-            MessageValueNormalizer.normalize_messages(reply_event.get("message")),
-            parent_event=reply_event,
-            depth=depth + 1,
-            seen={*seen, message_id},
+        peer_id = msg.target_id if msg.user_id == msg.self_id else msg.user_id
+        if not peer_id or peer_id == "0":
+            return True
+        sender = event.get("sender")
+        sender_id = event.get("user_id") or (sender.get("user_id") if isinstance(sender, dict) else None)
+        participants = {msg.self_id, peer_id, "", "0"}
+        return all(
+            MessageValueNormalizer.as_str(value) in participants
+            for value in (sender_id, event.get("target_id"))
         )
 
     @staticmethod
@@ -113,15 +99,3 @@ class MessageReplyResolver:
         event.setdefault("user_id", sender.get("user_id") or parent_event.get("user_id"))
         event["message"] = MessageValueNormalizer.normalize_messages(event.get("message"))
         return event
-
-    def _cache_event(self, message_id: str | None, event: dict[str, Any]) -> None:
-        if not message_id:
-            return
-        cache = getattr(self.lookup, "cache", None)
-        setter = getattr(cache, "set", None)
-        if not callable(setter):
-            return
-        try:
-            setter((Api.get_msg, str(message_id)), event, ttl=3600)
-        except Exception as exc:
-            log.debug("缓存消息失败 message_id=%s error=%s", message_id, exc)

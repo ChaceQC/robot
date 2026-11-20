@@ -125,8 +125,9 @@ class SessionCommandTests(unittest.TestCase):
         context = SimpleNamespace(
             storage=storage, reply=SimpleNamespace(send_message_once=self.send), Permission=Permission,
             bot=SimpleNamespace(
-                can_execute=lambda msg: True,
-                has_permission=lambda permission, user: permission != Permission.owner or user == "1",
+                permission_service=SimpleNamespace(
+                    has_permission=lambda permission, user: permission != Permission.owner or user == "1",
+                ),
             ),
         )
         with patch.object(state, "initialize_state"):

@@ -231,6 +231,7 @@ class ImageGenerationTests(unittest.TestCase):
             fixtures.quoted(record["reply_ids"][0]), fixtures.text("#gpt 增加白色背景"),
         ]))
         self.assertEqual(self.upstream_calls[-1]["inputs"], [self.output])
+        self.reply.get_msg.assert_not_called()
         self.assertIsNone(prepare_talk(
             fixtures.message(parts=[fixtures.quoted(reply_id)]), lambda: TalkSettings(reply_enabled=True),
             self.storage.repositories.ai_run.find_reply,

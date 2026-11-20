@@ -3,24 +3,28 @@ from __future__ import annotations
 import time
 from typing import Protocol
 
-from robot_core.events.services import MessageEventGuard, MessageEventReporter, RawEventParser
 from robot_core.events.display_names import MessageDisplayNameResolver
 from robot_core.events.replies import MessageReplyResolver
+from robot_core.events.services import MessageEventGuard, MessageEventReporter
 from robot_core.observability import logger as robot_logger
 from robot_napcat.message import Message
 
 
+class EventParser(Protocol):
+    def parse(self, raw_json: str) -> Message:
+        ...
+
+
 class CommandExecutor(Protocol):
-    def execute(self, msg: Message) -> None:
+    def execute(self, msg: Message) -> object:
         ...
 
 
 class MessageEventPipeline:
-    """NapCat 事件处理管线。
+    """消息事件处理管线。
 
     职责：
-    - raw JSON 解析。
-    - Message 模型构造。
+    - 通过适配器将原始事件构造成 Message。
     - 显示名补齐。
     - message 日志记录。
     - command 执行分发。
@@ -31,28 +35,29 @@ class MessageEventPipeline:
     def __init__(
         self,
         *,
+        parser: EventParser,
         display_names: MessageDisplayNameResolver,
         command_executor: CommandExecutor,
-        parser: RawEventParser | None = None,
         guard: MessageEventGuard | None = None,
         reporter: MessageEventReporter | None = None,
         reply_resolver: MessageReplyResolver | None = None,
     ) -> None:
         self.display_names = display_names
         self.command_executor = command_executor
-        self.parser = parser or RawEventParser()
+        self.parser = parser
         self.guard = guard or MessageEventGuard()
         self.reporter = reporter or MessageEventReporter()
         self.reply_resolver = reply_resolver
 
-    def process(self, raw_json: str) -> str:
+    def process(self, raw_json: str, submitted_at: float | None = None) -> str:
         with robot_logger.log_bus.batch():
-            return self._process(raw_json)
+            return self._process(raw_json, submitted_at)
 
-    def _process(self, raw_json: str) -> str:
+    def _process(self, raw_json: str, submitted_at: float | None) -> str:
         started = time.perf_counter()
         stage_started = started
         stages = {
+            "queue": started - submitted_at if submitted_at is not None else 0.0,
             "raw": 0.0,
             "parse": 0.0,
             "reply": 0.0,
@@ -74,7 +79,7 @@ class MessageEventPipeline:
             msg = self.parser.parse(raw_json)
             finish_stage("parse")
             if self.reply_resolver is not None:
-                self.reply_resolver.enrich(msg)
+                self.reply_resolver.remember(msg)
             finish_stage("reply")
             self.display_names.enrich(msg)
             finish_stage("names")
@@ -93,6 +98,6 @@ class MessageEventPipeline:
             self.reporter.report_failure(exc, raw_json)
             return "failed"
         finally:
-            total = time.perf_counter() - started
-            self.reporter.report_stage_durations(stages, total)
-            self.reporter.report_duration(total)
+            processing = time.perf_counter() - started
+            self.reporter.report_stage_durations(stages, stages["queue"] + processing)
+            self.reporter.report_duration(processing)

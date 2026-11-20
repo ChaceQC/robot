@@ -109,11 +109,7 @@ class Message:
         target_name: str | None = None,
         names: dict[str, str] | None = None,
     ) -> None:
-        """注入由 Bot 层 HTTP 查询到的群名/用户名。
-
-        Message 本身只解析 NapCat 推送事件，不主动发 HTTP 请求；需要补齐
-        notice/request 中缺失的昵称时由 Bot 调用本方法写入展示名。
-        """
+        """注入由 Bot 按事件字段和缓存补齐的群名与用户名。"""
 
         clean_group_name = self._display_names.inject(
             user_id=self._fields.user_id,

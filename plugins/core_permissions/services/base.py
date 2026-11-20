@@ -15,6 +15,7 @@ class PermissionFeatureBase:
     def __init__(self, context: Any) -> None:
         self.context = context
         self.bot = context.bot
+        self.permissions = self.bot.permission_service
 
     def command(self, trigger: str, handler: Any, permission: str) -> None:
         self.context.command(
@@ -28,7 +29,7 @@ class PermissionFeatureBase:
         )
 
     def reply_text(self, msg: Message, text: str, *, at: bool | None = None) -> None:
-        self.bot.reply_text(msg, text, at=msg.is_group if at is None else at)
+        self.bot.reply_service.reply_text(msg, text, at=msg.is_group if at is None else at)
 
     @staticmethod
     def extract_target_id(msg: Message) -> str | None:
@@ -48,10 +49,10 @@ class PermissionFeatureBase:
         if not subject_id:
             self.reply_text(msg, "请输入正确的 QQ 号或群号！")
             return
-        if subject_id in self.bot.subjects(kind):
+        if subject_id in self.permissions.subjects(kind):
             self.reply_text(msg, f"该对象已经在{label}中！")
             return
-        self.bot.add_subject(kind, subject_id)
+        self.permissions.add_subject(kind, subject_id)
         self.reply_text(msg, "添加成功！")
 
     def del_subject_command(self, msg: Message, kind: str, label: str) -> None:
@@ -59,13 +60,13 @@ class PermissionFeatureBase:
         if not subject_id:
             self.reply_text(msg, "请输入正确的 QQ 号或群号！")
             return
-        if subject_id not in self.bot.subjects(kind):
+        if subject_id not in self.permissions.subjects(kind):
             self.reply_text(msg, f"该对象不在{label}中！")
             return
-        self.bot.remove_subject(kind, subject_id)
+        self.permissions.remove_subject(kind, subject_id)
         self.reply_text(msg, "删除成功！")
 
     def show_subjects(self, msg: Message, kind: str, label: str) -> None:
-        values = sorted(self.bot.subjects(kind))
+        values = sorted(self.permissions.subjects(kind))
         text = f"{label}列表：\n" + ("\n".join(f"{i + 1}.{value}" for i, value in enumerate(values)) if values else f"当前没有{label}！")
         self.reply_text(msg, text)

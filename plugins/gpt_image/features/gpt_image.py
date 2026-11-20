@@ -7,13 +7,10 @@ from dataclasses import replace
 from typing import Any
 from uuid import uuid4
 
+from robot_core.events.replies import MessageReplyResolver
 from robot_core.foundation.types import Type
 from robot_core.observability import logger
 from robot_napcat.message import Message
-from robot_napcat.message_parts.reply_resolution import (
-    REPLY_RESOLUTION_ERROR_KEY,
-    RESOLVED_REPLY_MESSAGE_KEY,
-)
 from plugins._shared.ai_media.generation import GenerationError, GenerationService, WORKER_TOKEN
 from plugins._shared.ai_media.gif_images import cleanup_gifs
 from plugins._shared.ai_media.image_delivery import deliver_images
@@ -34,24 +31,12 @@ def _message_text(msg: Message) -> str:
     )
 
 
-def _replied_image_segments(msg: Message) -> list[dict[str, Any]] | None:
-    """Return every image in the quoted message; None means this is not a reply."""
-    reply_segments = [
-        segment
-        for segment in msg.messages
-        if isinstance(segment, dict) and segment.get("type") == Type.Msg.reply
-    ]
-    if not reply_segments:
-        return None
-    if len(reply_segments) != 1:
-        raise ImageInputError("请只回复一条包含图片的消息后使用 #gpt 或 #gptgif。")
-
-    reply_data = reply_segments[0].get("data")
-    if not isinstance(reply_data, dict):
-        raise ImageInputError("没有读取到被回复的原消息，请重新回复图片后使用 #gpt 或 #gptgif。")
-    source_event = reply_data.get(RESOLVED_REPLY_MESSAGE_KEY)
-    if not isinstance(source_event, dict):
-        if reply_data.get(REPLY_RESOLUTION_ERROR_KEY):
+def _replied_image_segments(
+    msg: Message, reply_data: dict[str, Any], reply_resolver: MessageReplyResolver,
+) -> list[dict[str, Any]]:
+    source_event, lookup_failed = reply_resolver.resolve(msg, reply_data)
+    if source_event is None:
+        if lookup_failed:
             raise ImageInputError("读取被回复消息失败，请重新回复图片后使用 #gpt 或 #gptgif。")
         raise ImageInputError("没有读取到被回复的原消息，请重新回复图片后使用 #gpt 或 #gptgif。")
 
@@ -73,6 +58,7 @@ class ImageCommandController:
         self.runs = self.storage.repositories.ai_run
         self.images = image_store or ImageStore(self.storage, context.reply)
         self.sender = MessageSender(context.reply)
+        self.reply_resolver = MessageReplyResolver(context.reply)
         self.generation = GenerationService(self.storage, self.images)
 
     def _notice(self, target: ReplyTarget, text: str) -> None:
@@ -115,23 +101,29 @@ class ImageCommandController:
                     part for part in msg.messages
                     if isinstance(part, dict) and part.get("type") == Type.Msg.reply
                 ]
-                reply_data = replies[0].get("data") if len(replies) == 1 else None
-                published = self.runs.find_reply(source.record(), str(reply_data.get("id", ""))) if isinstance(reply_data, dict) else None
+                if len(replies) > 1:
+                    raise ImageInputError("请只回复一条包含图片的消息后使用 #gpt 或 #gptgif。")
+                reply_data = replies[0].get("data") if replies else {}
+                if not isinstance(reply_data, dict):
+                    raise ImageInputError("没有读取到被回复的原消息，请重新回复图片后使用 #gpt 或 #gptgif。")
+                reply_id = str(reply_data.get("id", ""))
+                published = self.runs.find_reply(source.record(), reply_id) if reply_id else None
                 published_ids = published["checkpoint"].get("result_images", []) if published else []
-                quoted_images = (
-                    [{"published_image_id": image_id} for image_id in published_ids]
-                    if published_ids else _replied_image_segments(msg)
-                )
+                quoted_images = []
+                if published_ids:
+                    quoted_images = [{"published_image_id": image_id} for image_id in published_ids]
+                elif replies:
+                    quoted_images = _replied_image_segments(msg, reply_data, self.reply_resolver)
                 source_images = [
-                    (segment, str(reply_data.get("id", "")), index)
-                    for index, segment in enumerate(quoted_images or [])
+                    (segment, reply_id, index)
+                    for index, segment in enumerate(quoted_images)
                 ] + [
                     (segment, source.message_id, index)
                     for index, segment in enumerate(attached_images)
                 ]
                 if len(source_images) > MAX_EDIT_INPUTS:
                     raise ImageInputError(f"一次最多编辑 {MAX_EDIT_INPUTS} 张图片；共收到 {len(source_images)} 张。")
-                if quoted_images is not None and not source_images:
+                if replies and not source_images:
                     raise ImageInputError("你回复的原消息里没有图片。")
                 for image_id in published_ids:
                     image = self.images.repository.get(image_id, published["user_id"])

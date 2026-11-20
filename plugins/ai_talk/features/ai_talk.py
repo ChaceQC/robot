@@ -4,6 +4,7 @@ import threading
 from typing import Any
 from uuid import uuid4
 
+from robot_core.events.replies import MessageReplyResolver
 from robot_core.observability import logger
 from robot_napcat.message import Message
 from plugins._shared.ai_media.generation import GenerationError, GenerationService
@@ -31,6 +32,7 @@ class TalkController:
         self.storage = context.storage
         self.runs = context.storage.repositories.ai_run
         self.sender = MessageSender(context.reply)
+        self.reply_resolver = MessageReplyResolver(context.reply)
         self.images = image_store or ImageStore(context.storage, context.reply)
         state.initialize_state(context.storage)
 
@@ -53,7 +55,7 @@ class TalkController:
         return prepared is not None and prepared.decision.control in BLACKLIST_COMMANDS
 
     def _owner(self, user_id: str) -> bool:
-        return self.context.bot.has_permission(self.context.Permission.owner, user_id)
+        return self.context.bot.permission_service.has_permission(self.context.Permission.owner, user_id)
 
     def _notice(self, target: ReplyTarget, text: str, lease: state.SessionLease | None = None) -> None:
         if lease is not None and not state.is_current(lease):
@@ -94,7 +96,7 @@ class TalkController:
         lease: state.SessionLease | None = None
         reserved = False
         try:
-            value = normalize_input(msg, prepared)
+            value = normalize_input(msg, prepared, self.reply_resolver)
             lease, refusal = state.begin(target.user_id, run_id, limit=MAX_AI_TALK, exempt=self._owner(target.user_id))
             if lease is None:
                 self.runs.update(run_id, status="failed", send_status="skipped", error_code=refusal)

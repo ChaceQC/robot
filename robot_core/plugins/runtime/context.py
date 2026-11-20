@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from robot_core.commands.models import CommandTrigger
+from robot_core.commands.models import CommandTrigger, CmdType
 from robot_core.observability import logger
 from robot_core.plugins.domain.models import PluginSpec
 from robot_core.foundation.types import Type
+from robot_core.security.permissions import Permission
 from robot_napcat.message import Message
 
 
@@ -18,8 +19,8 @@ class PluginContext:
         self.plugin_root = plugin.root
         self.plugin_package_name = plugin.root.name
         self.manifest = plugin.manifest
-        self.CmdType = bot.CmdType
-        self.Permission = bot.Permission
+        self.CmdType = CmdType
+        self.Permission = Permission
         self.Type = Type
         self.reply = bot.reply
         self.storage = bot.storage
@@ -51,7 +52,7 @@ class PluginContext:
             self.storage.update_plugin_feature_status(self.plugin_name, feature_name, "disabled")
             self.logger.info("插件小功能已禁用，跳过注册 feature=%s display=%s", feature_name, feature_display)
             return
-        self.bot.add_cmd(
+        self.bot.command_router.add(
             cmd_type,
             handler,
             trigger,

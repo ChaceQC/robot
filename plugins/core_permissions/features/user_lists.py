@@ -19,7 +19,7 @@ class UserAccessListFeature(PermissionFeatureBase):
 
     def add_user_black(self, msg: Message) -> None:
         target = self.extract_target_id(msg)
-        if target in {self.bot.owner_id, self.bot.self_id}:
+        if target in {self.permissions.owner_id, self.bot.self_id}:
             self.reply_text(msg, "不能添加主人或机器人！")
             return
         self.add_subject_command(msg, "black_user", "用户黑名单", target)

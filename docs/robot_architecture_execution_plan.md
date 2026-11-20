@@ -189,13 +189,13 @@ uv run --no-sync robot-cli --check-build
 
 依赖 `A02e`。先从普通文本、群事件和带引用消息三条现有路径梳理路由所需字段，包括事件类型、会话、发送者、消息 ID 和消息段。优先复用可用的类型。NapCat 适配器解析验证一次，未迁移的插件继续使用现有消息接口。
 
-验收时同一原始事件得到相同的命令、会话归属和权限结论。 [NapCat 消息模型](../robot_napcat/message/model.py) · [事件解析](../robot_core/events/services.py) · [命令路由用例](../tests/test_command_router_index.py)
+验收时同一原始事件得到相同的命令、会话归属和权限结论。 [NapCat 事件解析](../robot_napcat/message/parser.py) · [内部事件字段](../robot_core/events/model.py) · [命令路由用例](../tests/test_command_router_index.py)
 
 ### A03b 将路由与权限作为运行时组件装配
 
 依赖 `A03a`。让应用直接组合路由器、权限服务和命令执行器，逐步收掉 `Bot → Command → PermissionService` 继承链。把第一批调用迁到这三个显式依赖上。现有事件类型、权限和命令去重规则仍作为兼容基准。
 
-验收时用同一组群聊、私聊和通知事件比对路由结果及权限拒绝。重载期间其他插件的命令可正常匹配，重载完成后应用目标插件的启停配置。 [现有命令装配](../robot_core/commands/command.py) · [权限服务](../robot_core/security/permissions.py)
+验收时用同一组群聊、私聊和通知事件比对路由结果及权限拒绝。重载期间其他插件的命令可正常匹配，重载完成后应用目标插件的启停配置。 [命令装配](../robot_core/application/factory.py) · [权限服务](../robot_core/security/permissions.py)
 
 ### A03c 记录事件排队时间
 
@@ -208,6 +208,31 @@ uv run --no-sync robot-cli --check-build
 依赖 `A03b`、`A03c`。普通路由和日志先用事件字段和缓存，仅由需要引用正文或图片的功能调用现有查询逻辑。先迁 AI 对话和独立生图的引用输入，保证引用位置校验、图片顺序和找不到消息的提示一致。
 
 验收时普通群聊引用缓存之外的消息能完成路由，前置 NapCat 查询次数为零。通过一条 AI 引用和一条生图引用确认所需内容仍能读取。 [引用解析](../robot_core/events/replies.py) · [AI 输入](../plugins/ai_talk/messaging/inputs.py) · [生图处理](../plugins/gpt_image/features/gpt_image.py)
+
+### A03 本地验收
+
+- A03a。群文本、私聊引用、被拒绝的私聊和群通知通过 NapCat 适配器后，命令匹配、会话 ID 和权限判定与原入口一致。插件继续收到同一个 `Message` 对象。 [事件转换回归](../tests/test_raw_event_fast_path.py)
+- A03b。用前台入口和 CLI 内嵌入口核对了共同装配。权限管理命令拒绝普通用户，并允许主人添加管理员。定时插件重载等待在途发送时，权限插件的命令仍可匹配。重载完毕后，定时插件按新配置禁用目标命令。 [前台验收](../tests/test_architecture_a02_foreground.py) · [CLI 与重载验收](../tests/test_architecture_a02_cli.py)
+- A03c。单工作线程验收中，模拟时钟让第二条事件等待 2 秒。分段日志记录 `queue=2.000s`，分段的 `total` 包含排队和处理时间，单独的处理日志只记录管线耗时。首条事件占用工作线程时，NapCat RPC 回包已由接收循环交给等待方。 [排队与回包回归](../tests/test_websocket_api_transport.py)
+- A03d。普通群消息带未缓存的引用和 @ 时，路由与日志均正常，NapCat 请求次数为零。日志显示引用 ID，并在没有显示名时使用 QQ 号。AI 对话和独立生图只在构造输入时查询需要的引用，保留图片顺序、会话校验和缺失提示。 [普通消息回归](../tests/test_message_report_fast_path.py) · [AI 输入回归](../tests/test_ai_talk_foundation.py) · [生图输入回归](../tests/test_gpt_image_gif.py)
+
+在项目目录运行以下命令。使用临时 SQLite、模拟 NapCat 和模拟模型的 9 项定向用例通过，64 项静态功能声明检查通过。
+
+```powershell
+$a03Cases = @(
+    'tests.test_raw_event_fast_path.RawEventFastPathTests.test_adapter_preserves_command_scope_and_access'
+    'tests.test_architecture_a02_cli'
+    'tests.test_architecture_a02_foreground'
+    'tests.test_websocket_api_transport.WebSocketReceiveLoopTests.test_event_queue_is_logged_while_rpc_bypasses_the_busy_worker'
+    'tests.test_message_report_fast_path.MessageReportFastPathTests.test_group_reply_routes_and_logs_without_napcat_requests'
+    'tests.test_ai_talk_foundation.AiTalkFoundationTests.test_native_images_keep_order_ownership_and_followup_content'
+    'tests.test_ai_talk_foundation.AiTalkFoundationTests.test_missing_reply_keeps_current_body_and_marks_missing'
+    'tests.test_gpt_image_gif.GifCommandTests.test_reply_and_attached_images_keep_order_and_source'
+    'tests.test_gpt_image_gif.GifCommandTests.test_text_only_and_unreadable_reply_with_attachments'
+)
+uv run --no-sync python -X utf8 -B -m unittest @a03Cases
+uv run --no-sync robot-cli --check-build
+```
 
 ## A04 统一耗时任务的运行方式
 

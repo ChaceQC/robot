@@ -12,14 +12,14 @@ log = logger.get_logger("plugin_runtime")
 class PluginRuntimeRegistry:
     """运行期插件已加载状态注册表。
 
-    封装 loaded 列表、loaded_names 和当前 Bot 已注册命令集合。
+    封装 loaded 列表、loaded_names 和当前路由器已注册命令集合。
     """
 
     def __init__(self, bot: Any, loaded: list[LoadedPlugin]) -> None:
         self.bot = bot
         self._loaded = list(loaded)
         self.loaded_names = {item.name for item in self._loaded}
-        self.registered_names = {entry.plugin for entry in self.bot._entries}
+        self.registered_names = {entry.plugin for entry in self.bot.command_router.entries}
 
     def is_loaded(self, plugin_name: str) -> bool:
         return plugin_name in self.loaded_names
@@ -46,7 +46,7 @@ class PluginRuntimeRegistry:
         return None
 
     def remove(self, plugin_name: str) -> int:
-        removed = self.bot.remove_plugin_commands(plugin_name)
+        removed = self.bot.command_router.remove_plugin_commands(plugin_name)
         plugin = next((item for item in self._loaded if item.name == plugin_name), None)
         self._loaded = [item for item in self._loaded if item.name != plugin_name]
         self.loaded_names.discard(plugin_name)

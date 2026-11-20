@@ -6,7 +6,6 @@ from typing import Any
 
 from robot_core.application.factory import BotServiceFactory
 from robot_core.application.scheduler_admin import SchedulerAdmin
-from robot_core.commands.command import Command
 from robot_core.observability import logger
 from robot_core.persistence.storage import SQLiteStorage
 from robot_core.persistence.storage.singleton import bind_storage, unbind_storage
@@ -14,7 +13,7 @@ from robot_core.plugins.runtime.manager import PluginManager
 from robot_napcat.api.utils import bind_reply, unbind_reply
 
 
-class Bot(Command):
+class Bot:
     def __init__(
         self,
         service_factory: BotServiceFactory | None = None,
@@ -34,11 +33,14 @@ class Bot(Command):
         self.email_notifier = services.email_notifier
         self.message_display_names = services.display_names
         self.message_reply_resolver = services.reply_resolver
-        super().__init__(self.storage, self.reply, self.config)
+        self.permission_service = services.permission_service
+        self.command_router = services.command_router
+        self.stats_recorder = services.stats_recorder
+        self.reply_service = services.reply_service
         self.event_pipeline = self.service_factory.create_event_pipeline(
             display_names=self.message_display_names,
             reply_resolver=self.message_reply_resolver,
-            command_executor=self,
+            command_executor=services.command_pipeline,
         )
         self.websocket_runtime = self.service_factory.create_websocket_runtime(
             self,
@@ -49,10 +51,10 @@ class Bot(Command):
     def thread_safe_send(self, data: dict[str, Any]) -> None:
         self.websocket_runtime.thread_safe_send(data)
 
-    def process_pipeline(self, raw_json: str) -> None:
+    def process_pipeline(self, raw_json: str, submitted_at: float | None = None) -> None:
         if self._stopping.is_set():
             return
-        result = self.event_pipeline.process(raw_json)
+        result = self.event_pipeline.process(raw_json, submitted_at)
         if self._stopping.is_set():
             return
         if result == "offline":
@@ -92,7 +94,7 @@ class Bot(Command):
             with self._lifecycle_lock:
                 if not self._closed:
                     self._closed = True
-                    super().shutdown()
+                    self.stats_recorder.close()
                     unbind_reply(self.reply)
                     unbind_storage(self.storage)
                     self.reply.session.close()
@@ -106,6 +108,10 @@ class Bot(Command):
     @property
     def self_id(self) -> str:
         return self.config.self_id
+
+    @property
+    def owner_id(self) -> str:
+        return self.config.owner_id
 
     @property
     def ws_url(self) -> str:

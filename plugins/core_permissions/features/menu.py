@@ -14,7 +14,7 @@ class PermissionMenuFeature(PermissionFeatureBase):
 
     def show_menu(self, msg: Message) -> None:
         lines = ["功能菜单："]
-        for i, entry in enumerate(self.bot._entries, 1):
+        for i, entry in enumerate(self.bot.command_router.entries, 1):
             trigger = entry.trigger.__name__ if callable(entry.trigger) else entry.trigger or entry.cmd_type
             lines.append(f"{i}. [{entry.plugin}/{entry.feature}] {trigger} ({entry.permission})")
         self.reply_text(msg, "\n".join(lines))

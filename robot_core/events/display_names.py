@@ -3,14 +3,13 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import dataclass
-from typing import Protocol
 
-from robot_core.observability import logger
 from robot_core.foundation.types import Type
+from robot_napcat.api.client import Api
 from robot_napcat.message import Message
+from robot_napcat.reply_parts.lookup_services import LookupCachePort
 
 
-log = logger.get_logger("message_service")
 GROUP_MEMBER_NAME_CACHE_TTL_SECONDS = 10 * 60
 GROUP_MEMBER_NAME_CACHE_MAX_SIZE = 10_000
 
@@ -79,27 +78,11 @@ class _GroupMemberNameCache:
             self._items.pop(discard_key, None)
 
 
-class DisplayNameLookupPort(Protocol):
-    """显示名查询依赖端口，由 NapCat Reply 适配器实现。"""
-
-    def get_group_info(self, group_id: str) -> dict: ...
-
-    def get_group_member_info(self, group_id: str, user_id: str) -> dict: ...
-
-    def get_stranger_info(self, user_id: str) -> dict: ...
-
-
 class MessageDisplayNameResolver:
-    """消息显示名补齐服务。
+    """从事件和本地缓存补齐显示名，缺失时由日志显示 ID。"""
 
-    Bot 只负责调用该服务；服务通过 ReplyPort 查询群名、群成员名和陌生人昵称。
-    群消息推送自带的群名片/昵称按“群号 + QQ号”缓存 10 分钟，后续 AT
-    同一成员时优先复用缓存，未命中才查询 NapCat API。
-    查询失败会降级为原始 ID，不影响事件处理链路。
-    """
-
-    def __init__(self, lookup: DisplayNameLookupPort) -> None:
-        self.lookup = lookup
+    def __init__(self, cache: LookupCachePort) -> None:
+        self.cache = cache
         self._group_member_names = _GroupMemberNameCache()
 
     def enrich(self, msg: Message) -> None:
@@ -113,7 +96,7 @@ class MessageDisplayNameResolver:
         if not needs_group_name and not lookup_ids:
             return
 
-        group_name = self._lookup_group_name(msg.group_id) if msg.group_id else None
+        group_name = self._lookup_group_name(msg.group_id) if needs_group_name else None
         names: dict[str, str] = {}
         for user_id in lookup_ids:
             user_name = msg.known_display_name(user_id)
@@ -142,11 +125,7 @@ class MessageDisplayNameResolver:
     def _lookup_group_name(self, group_id: str | None) -> str | None:
         if not group_id or group_id == "0":
             return None
-        try:
-            data = self.lookup.get_group_info(group_id)
-        except Exception as exc:
-            log.debug("查询群名失败 group=%s error=%s", group_id, exc)
-            return None
+        data = self.cache.get((Api.get_group_info, group_id)) or {}
         group_name = data.get("group_name") or data.get("group_remark")
         if group_name and str(group_name) != str(group_id):
             return str(group_name)
@@ -158,11 +137,7 @@ class MessageDisplayNameResolver:
         cached_name = self._group_member_names.get(group_id, user_id)
         if cached_name:
             return cached_name
-        try:
-            data = self.lookup.get_group_member_info(group_id, user_id)
-        except Exception as exc:
-            log.debug("查询群成员名失败 group=%s user=%s error=%s", group_id, user_id, exc)
-            return None
+        data = self.cache.get((Api.get_group_member_info, group_id, user_id)) or {}
         member_name = data.get("member_name") or data.get("card") or data.get("nickname")
         clean_name = self._clean_member_name(user_id, member_name)
         if clean_name:
@@ -189,11 +164,7 @@ class MessageDisplayNameResolver:
     def _lookup_stranger_name(self, user_id: str) -> str | None:
         if not user_id or user_id == "0":
             return None
-        try:
-            data = self.lookup.get_stranger_info(user_id)
-        except Exception as exc:
-            log.debug("查询用户昵称失败 user=%s error=%s", user_id, exc)
-            return None
+        data = self.cache.get((Api.get_stranger_info, user_id)) or {}
         user_name = data.get("name") or data.get("nickname") or data.get("nick") or data.get("remark")
         if user_name and str(user_name) != str(user_id):
             return str(user_name)

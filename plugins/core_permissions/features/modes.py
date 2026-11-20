@@ -17,9 +17,9 @@ class AccessModeFeature(PermissionFeatureBase):
 
     def set_mode(self, msg: Message, *, black: bool | None = None, white: bool | None = None) -> None:
         if black is not None:
-            self.bot.set_using_black(black)
+            self.permissions.set_using_black(black)
         if white is not None:
-            self.bot.set_using_white(white)
+            self.permissions.set_using_white(white)
         self.reply_text(msg, "操作成功！")
 
     def using_black(self, msg: Message) -> None:

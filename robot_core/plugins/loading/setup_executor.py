@@ -17,7 +17,8 @@ class PluginSetupExecutor:
 
     def execute(self, *, plugin: PluginSpec, module_name: str) -> LoadedPlugin:
         start = time.perf_counter()
-        before = len(self.bot._entries)
+        router = self.bot.command_router
+        before = len(router.entries)
         module = self.module_importer.import_module(module_name, plugin.entry)
         setup = getattr(module, "setup", None)
         if not callable(setup):
@@ -28,9 +29,9 @@ class PluginSetupExecutor:
             if cleanup is not None and not callable(cleanup):
                 raise TypeError("setup(context) 只能返回无参清理函数或 None")
         except Exception:
-            self.bot.remove_plugin_commands(plugin.name)
+            router.remove_plugin_commands(plugin.name)
             raise
-        commands = len(self.bot._entries) - before
+        commands = len(router.entries) - before
         return LoadedPlugin(
             plugin.name,
             plugin.entry,

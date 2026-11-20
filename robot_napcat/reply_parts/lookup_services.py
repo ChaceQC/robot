@@ -7,6 +7,9 @@ from robot_core.foundation.types import Type
 from robot_napcat.api.client import Api
 
 
+GET_MSG_CACHE_TTL_SECONDS = 3600
+
+
 class LookupCachePort(Protocol):
     def get(self, key: tuple[Any, ...]) -> Any | None: ...
 
@@ -145,7 +148,7 @@ class MessageLookupService:
         if cached := self.client.cache.get(key):
             return cached
         data = self.client.data_of(self.client.request(Api.get_msg, {"message_id": str(message_id)}), {})
-        self.client.cache.set(key, data, ttl=3600)
+        self.client.cache.set(key, data, ttl=GET_MSG_CACHE_TTL_SECONDS)
         return data
 
     def get_forward_msg(self, message_id: str) -> dict[str, Any]:

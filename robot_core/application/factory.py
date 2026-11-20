@@ -5,13 +5,18 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from robot_core.application.services import BotPluginCoordinator
+from robot_core.commands.pipeline import CommandHandlerExecutionStep, CommandMatchStep, CommandPipeline, MessageStatsStep
+from robot_core.commands.router import CommandRouter
+from robot_core.commands.services import CommandExecutionService, CommandReplyService, MessageStatsRecorder
 from robot_core.configuration.config import Config
 from robot_core.events.pipeline import MessageEventPipeline
 from robot_core.events.display_names import MessageDisplayNameResolver
 from robot_core.events.replies import MessageReplyResolver
 from robot_core.notifications import EmailNotifier
 from robot_core.persistence.storage import SQLiteStorage
+from robot_core.security.permissions import PermissionService
 from robot_core.websocket.runtime import WebSocketRuntime
+from robot_napcat.message.parser import RawEventParser
 from robot_napcat.reply import Reply
 
 if TYPE_CHECKING:
@@ -26,6 +31,11 @@ class BotBaseServices:
     display_names: MessageDisplayNameResolver
     reply_resolver: MessageReplyResolver
     email_notifier: EmailNotifier
+    permission_service: PermissionService
+    command_router: CommandRouter
+    command_pipeline: CommandPipeline
+    stats_recorder: MessageStatsRecorder
+    reply_service: CommandReplyService
 
 
 class BotServiceFactory:
@@ -46,9 +56,20 @@ class BotServiceFactory:
         config = self.config
         storage = storage if storage is not None else self.open_storage()
         reply = Reply(config)
-        display_names = MessageDisplayNameResolver(reply)
+        display_names = MessageDisplayNameResolver(reply.cache)
         reply_resolver = MessageReplyResolver(reply)
         email_notifier = EmailNotifier(config.email)
+        permission_service = PermissionService(storage=storage, config=config)
+        command_router = CommandRouter(permission_service)
+        stats_recorder = MessageStatsRecorder(storage)
+        command_executor = CommandExecutionService()
+        command_pipeline = CommandPipeline(
+            [
+                MessageStatsStep(stats_recorder),
+                CommandMatchStep(command_router),
+                CommandHandlerExecutionStep(command_executor),
+            ]
+        )
         return BotBaseServices(
             config=config,
             storage=storage,
@@ -56,6 +77,11 @@ class BotServiceFactory:
             display_names=display_names,
             reply_resolver=reply_resolver,
             email_notifier=email_notifier,
+            permission_service=permission_service,
+            command_router=command_router,
+            command_pipeline=command_pipeline,
+            stats_recorder=stats_recorder,
+            reply_service=CommandReplyService(reply),
         )
 
     @staticmethod
@@ -63,9 +89,10 @@ class BotServiceFactory:
         *,
         display_names: MessageDisplayNameResolver,
         reply_resolver: MessageReplyResolver,
-        command_executor: Any,
+        command_executor: CommandPipeline,
     ) -> MessageEventPipeline:
         return MessageEventPipeline(
+            parser=RawEventParser(),
             display_names=display_names,
             reply_resolver=reply_resolver,
             command_executor=command_executor,

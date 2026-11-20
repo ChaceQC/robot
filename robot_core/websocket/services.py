@@ -5,6 +5,7 @@ import concurrent.futures
 import inspect
 import json
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,7 +31,7 @@ class BotRuntimeHost(Protocol):
     database_path: Path
     reply: Any
 
-    def process_pipeline(self, raw_json: str) -> None:
+    def process_pipeline(self, raw_json: str, submitted_at: float | None = None) -> None:
         ...
 
 
@@ -170,7 +171,8 @@ class WebSocketReceiveLoop:
     def dispatch(self, raw_message: str | bytes, loop: asyncio.AbstractEventLoop) -> None:
         with self._dispatch_lock:
             if self._accepting_events:
-                loop.run_in_executor(self.executor, self.host.process_pipeline, raw_message)
+                submitted_at = time.perf_counter()
+                loop.run_in_executor(self.executor, self.host.process_pipeline, raw_message, submitted_at)
 
     async def run(self, websocket: websockets.ClientConnection, loop: asyncio.AbstractEventLoop) -> None:
         while not self.stop_requested.is_set():

@@ -175,11 +175,15 @@ class GifCommandTests(unittest.TestCase):
     def test_reply_and_attached_images_keep_order_and_source(self):
         quoted_images = [fixtures.image_bytes("red"), fixtures.image_bytes("green")]
         attached_images = [fixtures.image_bytes("yellow"), fixtures.image_bytes("purple")]
+        self.reply.get_msg.return_value = {
+            "message_type": "group", "group_id": 10,
+            "message": [fixtures.image_segment(value) for value in quoted_images],
+        }
         for command, output_format in (("#gpt", "png"), ("#gptgif", "gif")):
             with self.subTest(command=command):
                 msg = fixtures.message(mid=f"combined-{output_format}", parts=[
                     fixtures.image_segment(attached_images[0]),
-                    fixtures.quoted("original", [fixtures.image_segment(value) for value in quoted_images]),
+                    fixtures.quoted("original"),
                     fixtures.text(f"{command} 美化"), fixtures.image_segment(attached_images[1]),
                 ])
                 with patch.object(self.images, "capture", wraps=self.images.capture) as capture:
@@ -190,6 +194,7 @@ class GifCommandTests(unittest.TestCase):
                     [(call.args[2]["message_id"], call.args[2]["generated_index"]) for call in capture.call_args_list],
                     [("original", 0), ("original", 1), (f"combined-{output_format}", 0), (f"combined-{output_format}", 1)],
                 )
+        self.assertEqual([call.args for call in self.reply.get_msg.call_args_list], [("original",), ("original",)])
 
     def test_text_only_and_unreadable_reply_with_attachments(self):
         msg = fixtures.message(mid="text-only", parts=[
@@ -205,13 +210,22 @@ class GifCommandTests(unittest.TestCase):
         self.assertIsNone(self.run_gpt(msg))
         self.assertIn("你回复的原消息里没有图片", repr(self.reply.sent[-1]))
 
-        unreadable = fixtures.quoted("unreadable")
-        unreadable["data"]["_resolved_error"] = True
+        self.reply.get_msg.assert_not_called()
+        self.reply.get_msg.side_effect = RuntimeError("NapCat is unavailable")
         msg = fixtures.message(mid="read-error", parts=[
-            unreadable, fixtures.image_segment(self.png), fixtures.text("#gpt 美化"),
+            fixtures.quoted("unreadable"), fixtures.image_segment(self.png), fixtures.text("#gpt 美化"),
         ])
         self.assertIsNone(self.run_gpt(msg))
         self.assertIn("读取被回复消息失败", repr(self.reply.sent[-1]))
+        self.reply.get_msg.assert_called_once_with("unreadable")
+
+        self.reply.get_msg.side_effect = None
+        self.reply.get_msg.return_value = {
+            "message_type": "group", "group_id": "20", "message": [fixtures.image_segment(self.png)],
+        }
+        msg = fixtures.message(mid="other-group", parts=[fixtures.quoted("foreign"), fixtures.text("#gpt 美化")])
+        self.assertIsNone(self.run_gpt(msg))
+        self.assertIn("没有读取到被回复的原消息", repr(self.reply.sent[-1]))
         self.assertEqual(self.upstream.call_count, 1)
 
     def test_combined_image_limit_is_checked_before_generation(self):
@@ -339,10 +353,11 @@ class GifCommandTests(unittest.TestCase):
         self.assertEqual(self.storage.get_counter("gpt_image", "101"), 1)
 
         for command in ("#gpt 重发", "#gptgif 重发"):
-            resend = fixtures.message(command, mid=command)
+            resend = fixtures.message(mid=command, parts=[fixtures.quoted("ordinary"), fixtures.text(command)])
             self.run_gpt(resend)
             self.assertIsNone(self.run_gpt(resend))
             self.assertEqual(self.sent_image(), self.png)
+        self.reply.get_msg.assert_not_called()
         self.assertEqual(self.upstream.call_count, 1)
         self.assertEqual(self.storage.get_counter("gpt_image", "101"), 1)
 

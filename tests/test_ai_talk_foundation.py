@@ -119,13 +119,15 @@ class AiTalkFoundationTests(unittest.TestCase):
         self.storage = SQLiteStorage(self.root / "bot.db")
         self.reply = FakeReply()
         self.denied = set()
-        bot = SimpleNamespace(
-            storage=self.storage, reply=self.reply, CmdType=CmdType, Permission=Permission,
+        self.permissions = SimpleNamespace(
             can_execute=lambda msg: msg.user_id not in self.denied,
             has_permission=lambda permission, user: permission != Permission.owner or user == "1",
         )
-        self.router = CommandRouter(bot)
-        bot.add_cmd = self.router.add
+        self.router = CommandRouter(self.permissions)
+        bot = SimpleNamespace(
+            storage=self.storage, reply=self.reply,
+            command_router=self.router, permission_service=self.permissions,
+        )
         plugin_root = Path("plugins/ai_talk")
         self.context = PluginContext(bot, PluginSpec("ai_talk", plugin_root, plugin_root / "main.py", {}, []))
         self.images = ImageStore(self.storage, self.reply, self.root / "images")
@@ -278,7 +280,10 @@ class AiTalkFoundationTests(unittest.TestCase):
             self.assertFalse(self.controller.matches(message(parts=[mention(target), text("hello")])))
         save_settings(self.storage, {"prefix_enabled": False, "mention_enabled": False}, group_id="10")
         self.assertFalse(self.controller.matches(message("#ds hello")))
-        self.assertTrue(self.controller.matches(message("#ds 停止")))
+        stop = message(parts=[quoted("ordinary"), text("#ds 停止")])
+        self.assertTrue(self.controller.matches(stop))
+        self.assertIsNone(self.start(stop))
+        self.reply.get_msg.assert_not_called()
         self.assertTrue(self.controller.matches(message("#ds hello", group="20")))
         with self.assertRaises(ValueError):
             save_settings(self.storage, {"mention_enabled": "false"})
@@ -293,7 +298,7 @@ class AiTalkFoundationTests(unittest.TestCase):
             patch.object(ai_talk, "prepare_talk", wraps=prepare_talk) as prepare,
             patch.object(ai_talk, "read_settings", wraps=read_settings) as settings,
             patch.object(self.storage.repositories.ai_run, "find_reply", wraps=self.storage.repositories.ai_run.find_reply) as lookup,
-            patch.object(self.context.bot, "can_execute", wraps=self.context.bot.can_execute) as guard,
+            patch.object(self.permissions, "can_execute", wraps=self.permissions.can_execute) as guard,
         ):
             lease = self.run_message(incoming)
         prepare.assert_called_once()
@@ -352,14 +357,19 @@ class AiTalkFoundationTests(unittest.TestCase):
 
     def test_missing_reply_keeps_current_body_and_marks_missing(self):
         save_settings(self.storage, {"mention_enabled": True, "reply_enabled": True})
+        self.reply.get_msg.return_value = {
+            "message_type": "group", "group_id": "20", "message": [text("其他群的原消息")],
+        }
         with patch.object(
             self.storage.repositories.ai_run, "find_reply", wraps=self.storage.repositories.ai_run.find_reply,
         ) as lookup:
             self.run_message(message(parts=[quoted("missing"), mention(), text("当前问题")]))
         lookup.assert_called_once()
+        self.reply.get_msg.assert_called_once_with("missing")
         content = repr(self.calls[0]["input"])
         self.assertIn("当前问题", content)
         self.assertIn("内容缺失", content)
+        self.assertNotIn("其他群的原消息", content)
 
     def test_global_permissions_and_provider_blacklist_cover_new_triggers(self):
         save_settings(self.storage, {"mention_enabled": True, "default_provider": "luna"})
@@ -372,8 +382,8 @@ class AiTalkFoundationTests(unittest.TestCase):
 
     def test_router_checks_owner_once_and_other_plugin_commands_stay_with_their_plugin(self):
         save_settings(self.storage, {"mention_enabled": True, "reply_enabled": True})
-        owner_check = Mock(wraps=self.context.bot.has_permission)
-        with patch.object(self.context.bot, "has_permission", owner_check):
+        owner_check = Mock(wraps=self.permissions.has_permission)
+        with patch.object(self.permissions, "has_permission", owner_check):
             self.assertIsNone(self.start(message("#ds 添加群黑名单 20", mid="denied-admin")))
             owner_check.assert_called_once_with(Permission.owner, "101")
             self.assertEqual(self.reply.sent, [])
@@ -569,13 +579,25 @@ class AiTalkFoundationTests(unittest.TestCase):
     def test_native_images_keep_order_ownership_and_followup_content(self):
         save_settings(self.storage, {"image_input_providers": ["ds", "luna"]})
         red, blue = image_bytes(), image_bytes("blue")
-        self.run_message(message(mid="pictures", parts=[
+        self.reply.get_msg.return_value = {
+            "message_type": "group", "group_id": 10, "sender": {"user_id": 202},
+            "message": [text("引用图片说明"), image_segment(blue)],
+        }
+        incoming = message(mid="pictures", parts=[
             text("#ds 比较"), image_segment(red), mention(),
-            quoted("public-photo", [image_segment(blue)], sender="202"), text("再解释"),
-        ]))
+            quoted("public-photo"), text("再解释"),
+        ])
+        self.assertTrue(self.controller.matches(incoming))
+        self.reply.get_msg.assert_not_called()
+        self.run_message(incoming)
+        self.reply.get_msg.assert_called_once_with("public-photo")
         blocks = [part for item in self.calls[0]["input"] if isinstance(item.get("content"), list) for part in item["content"]]
         urls = [part["image_url"] for part in blocks if part["type"] == "input_image"]
         self.assertEqual([base64.b64decode(url.split(",", 1)[1]) for url in urls], [red, blue])
+        content = repr(blocks)
+        self.assertIn("发送者 QQ 202", content)
+        self.assertLess(content.index("比较"), content.index("引用图片说明"))
+        self.assertLess(content.index("引用图片说明"), content.index("再解释"))
         history = state.snapshot("101")
         self.assertNotIn("base64", repr(history))
         self.assertNotIn(str(self.root), repr(history))
@@ -674,7 +696,7 @@ class AiTalkFoundationTests(unittest.TestCase):
         incoming = message(parts=[text("#ds 看图"), *[image_segment(payload)] * 5])
         prepared = prepare_talk(incoming, TalkSettings, self.storage.repositories.ai_run.find_reply)
         with self.assertRaisesRegex(ValueError, "最多"):
-            normalize_input(incoming, prepared)
+            normalize_input(incoming, prepared, self.controller.reply_resolver)
         with self.assertRaises(ImageInputError):
             read_image_bytes(self.reply, {"type": "image", "data": {"file": str(self.root / "private.png")}})
         self.reply.request.assert_not_called()

@@ -13,8 +13,8 @@ class FakeParser:
 
 
 class FakeReplyResolver:
-    def enrich(self, msg) -> None:
-        msg.reply_enriched = True
+    def remember(self, msg) -> None:
+        msg.reply_remembered = True
 
 
 class FakeDisplayNames:
@@ -75,8 +75,9 @@ class MessageEventPipelineTimingTests(unittest.TestCase):
         self.assertEqual(result, "accepted")
         self.assertEqual(
             set(reporter.stages or {}),
-            {"raw", "parse", "reply", "names", "guard", "report", "command"},
+            {"queue", "raw", "parse", "reply", "names", "guard", "report", "command"},
         )
+        self.assertEqual((reporter.stages or {}).get("queue"), 0.0)
         self.assertGreaterEqual(reporter.total, sum((reporter.stages or {}).values()))
         self.assertEqual(reporter.duration, reporter.total)
 

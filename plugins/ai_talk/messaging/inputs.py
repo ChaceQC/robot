@@ -9,7 +9,8 @@ from datetime import datetime, timedelta, timezone
 from functools import cache
 from typing import Any, Callable
 
-from robot_napcat.message_parts.reply_resolution import RESOLVED_REPLY_MESSAGE_KEY
+from robot_core.events.replies import MessageReplyResolver
+from robot_napcat.message import Message
 from plugins.ai_talk.settings.runtime import TalkSettings
 
 
@@ -48,7 +49,7 @@ class MessageSource:
         message_id = str(msg.message_id or "")
         digest = ""
         if not message_id:
-            # 不把 resolver 注入的递归内容算入来源键；重复投递的解析结果可能不同。
+            # 不把引用解析的内部字段算入来源键；同一事件的重复投递可能没有这些字段。
             segments = [
                 {"type": segment.get("type"), "data": {
                     key: value for key, value in _data(segment).items()
@@ -204,7 +205,9 @@ class ConversationInput:
     warnings: tuple[str, ...]
 
 
-def normalize_input(msg: Any, prepared: PreparedTalk) -> ConversationInput:
+def normalize_input(
+    msg: Message, prepared: PreparedTalk, reply_resolver: MessageReplyResolver,
+) -> ConversationInput:
     decision, settings, source = prepared.decision, prepared.settings, prepared.source
     body = prepared.text[decision.prefix_chars:]
     if len(body) > settings.max_text_chars or len(msg.messages) > settings.max_parts:
@@ -242,30 +245,25 @@ def normalize_input(msg: Any, prepared: PreparedTalk) -> ConversationInput:
             if len(quotes) >= settings.max_quotes:
                 raise InputError(f"本轮最多引用 {settings.max_quotes} 条消息。")
             message_id = str(data.get("id") or "")
-            event = data.get(RESOLVED_REPLY_MESSAGE_KEY)
             indexed = prepared.find_reply(message_id) if message_id else None
+            published_ids = indexed["checkpoint"].get("result_images", []) if indexed else []
             sender_id = "unknown"
             visible: list[Any] = []
-            if isinstance(event, dict):
-                event_type = event.get("message_type") or source.message_type
-                event_location = str(event.get("group_id") or source.location_id)
-                if event_type != source.message_type or (
-                    source.message_type == "group" and event_location != source.location_id
-                ):
-                    event = None
-                else:
+            if not published_ids:
+                event, _ = reply_resolver.resolve(msg, data)
+                if event is not None:
                     sender = event.get("sender")
                     sender_id = str(event.get("user_id") or (
                         sender.get("user_id") if isinstance(sender, dict) else ""
                     ) or "unknown")
                     visible = event.get("message") if isinstance(event.get("message"), list) else []
             # 合并转发的外层没有正文；使用这一已发送消息的可见结果，不加载任何人的历史。
-            use_published = indexed and (indexed["checkpoint"].get("result_images") or not visible or any(
+            use_published = indexed is not None and (bool(published_ids) or not visible or any(
                 isinstance(item, dict) and item.get("type") == "forward" for item in visible
             ))
             if use_published:
                 visible = [{"type": "text", "data": {"text": indexed["result"]}}]
-                visible.extend({"type": "published_image", "image_id": image_id} for image_id in indexed["checkpoint"].get("result_images", []))
+                visible.extend({"type": "published_image", "image_id": image_id} for image_id in published_ids)
                 sender_id = source.self_id
             if not visible:
                 notice = f"引用消息 {message_id or '未知'} 读取失败，内容缺失。"

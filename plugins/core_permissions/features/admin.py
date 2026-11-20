@@ -15,7 +15,7 @@ class AdminManagementFeature(PermissionFeatureBase):
         self.command("#删除管理员", self.del_admin, self.context.Permission.owner)
 
     def show_admin(self, msg: Message) -> None:
-        admins = sorted(self.bot.subjects("admin"))
+        admins = sorted(self.permissions.subjects("admin"))
         text = "管理员列表：\n" + ("\n".join(f"{i + 1}.{admin}" for i, admin in enumerate(admins)) if admins else "当前没有管理员")
         self.reply_text(msg, text)
 

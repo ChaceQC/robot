@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 import unittest
 from io import StringIO
@@ -20,6 +21,7 @@ from robot_core.configuration.store import ConfigStore
 from robot_core.foundation.paths import PLUGIN_DIR
 from robot_core.plugins.discovery.manifest import PluginManifestReader
 from robot_core.plugins.discovery.service import PluginDiscoveryService
+from robot_napcat.message import Message
 from robot_napcat.reply import Reply
 from robot_terminal.cli.app.shell import RobotShell
 from robot_terminal.tui.scheduler import SchedulerTui
@@ -32,6 +34,7 @@ class ArchitectureA02CliTests(unittest.TestCase):
         config = Config(ConfigStore(root / "absent.ini", environ={
             "ROBOT_STORAGE_DATABASE": str(root / "scheduler.db"),
             "ROBOT_PLUGINS_DIRECTORY": str(PLUGIN_DIR),
+            "ROBOT_OWNER_ID": "9001",
         }))
         factory = BotServiceFactory(config)
         ready = threading.Event()
@@ -51,8 +54,9 @@ class ArchitectureA02CliTests(unittest.TestCase):
         self.enterContext(patch("robot_terminal.cli.app.shell.BASE_DIR", root))
         console = Console(file=StringIO(), width=120)
         self.enterContext(patch("robot_terminal.cli.app.shell.console", console))
-        plugin = PluginManifestReader().read(PLUGIN_DIR / "scheduler")
-        self.enterContext(patch.object(PluginDiscoveryService, "discover", return_value=([plugin], [])))
+        reader = PluginManifestReader()
+        plugins = [reader.read(PLUGIN_DIR / name) for name in ("scheduler", "core_permissions")]
+        self.enterContext(patch.object(PluginDiscoveryService, "discover", return_value=(plugins, [])))
         self.enterContext(patch.object(BotPluginCoordinator, "_sync_loop", return_value=None))
 
         clock = Mock(return_value=1_700_000_000.0)
@@ -82,6 +86,12 @@ class ArchitectureA02CliTests(unittest.TestCase):
                 user_id="9001",
             ))
 
+        def private_event(text, user_id=9001):
+            return {
+                "post_type": "message", "message_type": "private", "self_id": 9000, "user_id": user_id,
+                "message": [{"type": "text", "data": {"text": text}}],
+            }
+
         shell.handle("bot start")
         self.assertTrue(ready.wait(3))
         shell.handle("scheduler")
@@ -89,7 +99,16 @@ class ArchitectureA02CliTests(unittest.TestCase):
         self.assertEqual(storage.load_scheduler_state()[1]["status"], 2)
 
         bot = shell.bot_controller.bot
-        command = bot._entries[0]
+        router = bot.command_router
+        send.reset_mock()
+        bot.process_pipeline(json.dumps(private_event("#添加管理员 202", 101)))
+        send.assert_not_called()
+        bot.process_pipeline(json.dumps(private_event("#添加管理员 202")))
+        send.assert_called_once_with("9001", [("text", "添加成功！")])
+        self.assertEqual(storage.permissions("admin"), {"202"})
+
+        scheduler_event = Message(private_event("#定时消息"), log_raw=False)
+        [command] = router.match(scheduler_event)
         self.assertEqual(command.trigger, "#定时消息")
         qq(command.handler, "查看任务列表")
         self.assertIn("ID: 3 | 每隔 30 秒 | 状态: PAUSED", send.call_args.kwargs["messages"][0][1])
@@ -98,6 +117,7 @@ class ArchitectureA02CliTests(unittest.TestCase):
         shell.handle("bot restart")
         self.assertTrue(ready.wait(3))
         bot = shell.bot_controller.bot
+        router = bot.command_router
         admin = bot.scheduler_admin
         self.assertEqual([(row.status, row.next_run) for row in admin.list_tasks()], [
             ("PAUSED", 1_700_000_010.25), ("ACTIVE", 1_700_000_020.0),
@@ -118,14 +138,17 @@ class ArchitectureA02CliTests(unittest.TestCase):
         send.reset_mock()
         send.side_effect = hold_delivery
         old = admin.scheduler
-        old_handler = bot._entries[0].handler
+        [command] = router.match(scheduler_event)
+        old_handler = command.handler
         clock.return_value = 1_700_000_030.0
         reload_worker = threading.Thread(target=bot.plugin_manager.sync_runtime, daemon=True)
         try:
             self.assertTrue(sending.wait(3))
-            storage.request_plugin_reload("scheduler")
+            storage.set_plugin_feature_enabled("scheduler", "scheduler", False)
             reload_worker.start()
             self.assertTrue(old._stop_event.wait(3))
+            menu = Message(private_event("#功能菜单"), log_raw=False)
+            self.assertEqual([entry.plugin for entry in router.match(menu)], ["core_permissions"])
             self.assertIsNone(admin.list_tasks())
             self.assertEqual(storage.load_scheduler_state()[1]["executions"], 0)
         finally:
@@ -134,6 +157,8 @@ class ArchitectureA02CliTests(unittest.TestCase):
                 reload_worker.join(3)
         self.assertFalse(reload_worker.is_alive())
         self.assertIsNot(admin.scheduler, old)
+        self.assertEqual(router.match(scheduler_event), [])
+        self.assertEqual(storage.get_plugin_feature_state("scheduler", "scheduler")["last_status"], "disabled")
         [task] = admin.list_tasks()
         self.assertEqual((task.task_id, task.status, task.executions), (3, "COMPLETED", 1))
         send.assert_called_once_with(user_id="101", messages=[("text", "单人样本")])

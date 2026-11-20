@@ -6,6 +6,7 @@ from threading import Lock
 from robot_core.commands.matchers import CommandMatcherRegistry
 from robot_core.observability import logger
 from robot_core.commands.models import CommandEntry, CommandHandler, CommandTrigger, CmdType
+from robot_core.events.model import Event
 from robot_core.foundation.exceptions import CaptExceptions, ErrorType
 from robot_core.foundation.types import Type
 from robot_core.security.permissions import Permission, PermissionService
@@ -44,7 +45,7 @@ class _CommandIndex:
             return
         self.by_type.setdefault(entry.cmd_type, []).append(entry)
 
-    def candidates(self, msg: Message) -> list[CommandEntry]:
+    def candidates(self, msg: Event) -> list[CommandEntry]:
         found: dict[int, CommandEntry] = {}
         if msg.is_message:
             for entry in self.by_type.get(CmdType.message, ()):

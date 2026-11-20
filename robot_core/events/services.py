@@ -3,33 +3,16 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any
 
-import msgspec
-
+from robot_core.events.model import Event
 from robot_core.observability import logger
 from robot_core.observability.logger.events import LogEvent
 from robot_core.observability.timing import SLOW_MESSAGE_THRESHOLD_SECONDS, format_duration
 from robot_napcat.message import Message
-from robot_napcat.message.payload import NapCatEventPayload
 
 
 bot_log = logger.get_logger("bot")
 message_log = logger.get_logger("message")
-
-
-class RawEventParser:
-    """NapCat raw event 解析服务。"""
-
-    def __init__(self) -> None:
-        self.decoder = msgspec.json.Decoder(type=NapCatEventPayload)
-
-    def parse(self, raw_json: str) -> Message:
-        try:
-            event = self.decoder.decode(raw_json)
-        except msgspec.DecodeError as exc:
-            raise ValueError(f"NapCat event JSON 解析失败: {exc}") from exc
-        return Message.from_payload(event, raw_json)
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,7 +32,7 @@ class EventGuardDecision:
 class MessageEventGuard:
     """事件处理守卫。"""
 
-    def decide(self, msg: Message) -> EventGuardDecision:
+    def decide(self, msg: Event) -> EventGuardDecision:
         if not msg.is_message and not msg.online:
             return EventGuardDecision.reject("offline")
         return EventGuardDecision.accept()
@@ -96,7 +79,7 @@ class MessageEventReporter:
             pathname=__file__,
         )
 
-    def report_rejected(self, msg: Message, decision: EventGuardDecision) -> None:
+    def report_rejected(self, msg: Event, decision: EventGuardDecision) -> None:
         if decision.reason == "offline":
             message_log.error("【连接告警】收到 QQ 离线事件 self_id=%s", msg.self_id)
             bot_log.warning("收到离线事件 self_id=%s", msg.self_id)
@@ -107,10 +90,12 @@ class MessageEventReporter:
         bot_log.exception("消息处理失败 error=%s raw=%s", exc, raw_json[:500])
 
     def report_stage_durations(self, stages: dict[str, float], total: float) -> None:
+        """分段日志的总耗时包含提交到处理管线开始前的等待。"""
         if total <= SLOW_MESSAGE_THRESHOLD_SECONDS:
             return
         bot_log.debug(
-            "消息处理分段 raw=%s parse=%s reply=%s names=%s guard=%s report=%s command=%s total=%s",
+            "消息处理分段 queue=%s raw=%s parse=%s reply=%s names=%s guard=%s report=%s command=%s total=%s",
+            format_duration(stages.get("queue", 0.0)),
             format_duration(stages.get("raw", 0.0)),
             format_duration(stages.get("parse", 0.0)),
             format_duration(stages.get("reply", 0.0)),

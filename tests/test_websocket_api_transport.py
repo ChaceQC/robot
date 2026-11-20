@@ -7,16 +7,22 @@ import json
 import threading
 import unittest
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
 
+from robot_core.application.bot import Bot
 from robot_core.application.services import BotPluginCoordinator
+from robot_core.events import pipeline as event_pipeline
 from robot_core.foundation.exceptions import CaptExceptions
+from robot_core.websocket import services as websocket_services
 from robot_core.websocket.api_transport import WebSocketApiTransport
 from robot_core.websocket.runtime import WebSocketRuntime
 from robot_core.websocket.services import WebSocketReceiveLoop, WebSocketSendService
 from robot_napcat.api.client import NapCatClient
 from robot_napcat.api.transport import NapCatApiTransportError, NapCatApiTransportUnavailable
+from robot_napcat.message import Message
+from robot_napcat.message.parser import RawEventParser
 
 
 class FakeSendService:
@@ -235,6 +241,62 @@ class WebSocketSendServiceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WebSocketReceiveLoopTests(unittest.IsolatedAsyncioTestCase):
+    async def test_event_queue_is_logged_while_rpc_bypasses_the_busy_worker(self) -> None:
+        loop = asyncio.get_running_loop()
+        stop_requested = threading.Event()
+        release_worker = threading.Event()
+        rpc_finished = asyncio.Event()
+        send_service = FakeSendService()
+        transport = WebSocketApiTransport(send_service)
+        processed = []
+        responses = []
+        now = 10.0
+        clock = SimpleNamespace(perf_counter=lambda: now)
+
+        def execute(msg: Message) -> None:
+            processed.append(msg.message_id)
+            if msg.message_id == "1":
+                responses.append(transport.request("get_msg", {"message_id": "7"}, timeout=2))
+                loop.call_soon_threadsafe(rpc_finished.set)
+                release_worker.wait()
+
+        class TestBot(Bot):
+            def __init__(self) -> None:
+                self._stopping = threading.Event()
+                self.event_pipeline = event_pipeline.MessageEventPipeline(
+                    parser=RawEventParser(),
+                    display_names=Mock(),
+                    command_executor=Mock(execute=execute),
+                )
+                self.websocket_runtime = Mock()
+
+        async def frames():
+            yield b'{"post_type":"message","message_type":"private","message_id":2}'
+            stop_requested.set()
+            yield json.dumps({"status": "ok", "data": {"message_id": 7}, "echo": send_service.sent[0]["echo"]})
+
+        with (
+            patch.object(websocket_services, "time", clock),
+            patch.object(event_pipeline, "time", clock),
+            self.assertLogs("robot.bot", level="DEBUG") as logs,
+            concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor,
+        ):
+            receive_loop = WebSocketReceiveLoop(TestBot(), executor, stop_requested, transport)
+            try:
+                receive_loop.dispatch('{"post_type":"message","message_type":"private","message_id":1}', loop)
+                self.assertTrue(await asyncio.to_thread(send_service.sent_event.wait, 2))
+                await receive_loop.run(SimpleNamespace(recv=frames().__anext__), loop)  # type: ignore[arg-type]
+                await asyncio.wait_for(rpc_finished.wait(), timeout=2)
+                self.assertEqual(responses[0]["data"], {"message_id": 7})
+                self.assertEqual(processed, ["1"])
+                now = 12.0
+            finally:
+                release_worker.set()
+
+        self.assertEqual(processed, ["1", "2"])
+        self.assertRegex(logs.output[-2], r"消息处理分段 queue=2\.000s .* total=2\.000s$")
+        self.assertTrue(logs.output[-1].endswith("消息处理耗时 0.000ms"))
+
     async def test_api_response_is_handled_during_plugin_sync(self) -> None:
         stop_requested = threading.Event()
         sync_started = threading.Event()
@@ -248,7 +310,7 @@ class WebSocketReceiveLoopTests(unittest.IsolatedAsyncioTestCase):
             def __init__(self) -> None:
                 self.received: list[str] = []
 
-            def process_pipeline(self, raw_json: str) -> None:
+            def process_pipeline(self, raw_json: str, submitted_at: float | None = None) -> None:
                 self.received.append(raw_json)
 
         class FakeApiTransport:

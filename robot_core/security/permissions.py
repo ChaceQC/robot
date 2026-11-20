@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from robot_core.configuration.config import Config
+from robot_core.events.model import Event
 from robot_core.foundation.exceptions import CaptExceptions, ErrorType
 from robot_core.security.policies import AccessListPolicy, RolePermissionPolicy
 from robot_core.persistence.storage import SQLiteStorage, get_storage
-from robot_napcat.message import Message
 
 
 class Permission:
@@ -53,7 +53,7 @@ class PermissionService:
         except ValueError as exc:
             raise CaptExceptions(ErrorType.Args_Error, str(exc)) from exc
 
-    def can_execute(self, msg: Message) -> bool:
+    def can_execute(self, msg: Event) -> bool:
         return self.access_policy.decide(msg).allowed
 
     def add_subject(self, kind: str, subject_id: str) -> None:
