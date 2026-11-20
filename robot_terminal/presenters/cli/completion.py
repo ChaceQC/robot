@@ -17,6 +17,7 @@ class CliCompletionPresenter:
             "messages": None,
             "command": None,
             "plugin": None,
+            "scheduler": None,
             "table": {name: None for name in BUSINESS_TABLES},
             "tables": None,
             "help": None,

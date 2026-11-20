@@ -1,9 +1,5 @@
 from __future__ import annotations
 
-from robot_core.foundation.types import Type
-from robot_napcat.api.utils import reply
-from robot_napcat.message import Message
-
 
 SCHEDULER_MENU = (
     "定时消息菜单：\n\n"
@@ -52,18 +48,4 @@ SCHEDULER_MENU = (
     "  6. #定时消息 查看任务列表\n"
     "  7. #定时消息 查看任务详细 1\n"
 )
-
-
-def show_menu(msg: Message) -> None:
-    if msg.is_group:
-        reply.send_group_msg(
-            group_id=msg.group_id,
-            messages=[
-                (Type.Msg.at, msg.user_id),
-                (Type.Msg.text, "\n"),
-                (Type.Msg.text, SCHEDULER_MENU),
-            ],
-        )
-    else:
-        reply.send_private_msg(user_id=msg.user_id, messages=[(Type.Msg.text, SCHEDULER_MENU)])
 

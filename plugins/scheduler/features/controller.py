@@ -1,180 +1,124 @@
 from __future__ import annotations
 
-import copy
 import re
-from collections.abc import Callable
+from collections.abc import Iterable
+from datetime import time
+from typing import TYPE_CHECKING
 
-from robot_core.foundation.types import Type
-from robot_napcat.api.utils import reply
-from robot_napcat.message import Message
-from plugins.scheduler.features.menu import show_menu
-from plugins.scheduler.services import delivery
+from plugins.scheduler.features.menu import SCHEDULER_MENU
 from plugins.scheduler.services.message_formatter import format_messages
-from plugins.scheduler.services.task_scheduler import TaskScheduler
+from plugins.scheduler.services.task_presenter import format_task_list
+from robot_core.foundation.types import Type
+
+if TYPE_CHECKING:
+    from plugins.scheduler.services.task_scheduler import TaskScheduler
+    from robot_napcat.message import Message
+    from robot_napcat.reply import Reply
 
 
 class SchedulerController:
     PRE_COMMAND = "#定时消息"
 
-    class TaskTypes:
-        Interval = 1
-        Daily = 2
-        Weekly = 3
-
-    def __init__(self) -> None:
-        self.scheduler = TaskScheduler()
-        self.scheduler.register_function(delivery.to_user)
-        self.scheduler.register_function(delivery.to_group)
-        self.scheduler.register_function(delivery.to_users)
-        self.scheduler.register_function(delivery.to_groups)
-
-    def set_task(self, task_type: int, func: Callable, args: tuple, set_time: str, set_times: int) -> None:
-        if task_type == self.TaskTypes.Interval:
-            self.scheduler.add_interval_task(func, args, interval_seconds=int(set_time), count=set_times)
-        elif task_type == self.TaskTypes.Daily:
-            self.scheduler.add_daily_task(func, args, daily_time=set_time, count=set_times)
-        elif task_type == self.TaskTypes.Weekly:
-            week_day = int(set_time.split(" ")[0])
-            week_time = set_time.split(" ")[1]
-            self.scheduler.add_weekly_task(func, args, weekly_day=week_day, weekly_time=week_time, count=set_times)
-
-    def add_to_user(self, task_type: int, set_time: str, set_times: int, user_id: str, messages: list[dict]) -> None:
-        func = self.scheduler.function_registry[list(self.scheduler.function_registry.keys())[0]]
-        self.set_task(task_type, func, (user_id, format_messages(messages)), set_time, set_times)
-
-    def add_to_group(self, task_type: int, set_time: str, set_times: int, group_id: str, messages: list[dict]) -> None:
-        func = self.scheduler.function_registry[list(self.scheduler.function_registry.keys())[1]]
-        self.set_task(task_type, func, (group_id, format_messages(messages)), set_time, set_times)
-
-    def add_to_users(self, task_type: int, set_time: str, set_times: int, user_ids: list[str], messages: list[dict]) -> None:
-        func = self.scheduler.function_registry[list(self.scheduler.function_registry.keys())[2]]
-        self.set_task(task_type, func, (user_ids, format_messages(messages)), set_time, set_times)
-
-    def add_to_groups(self, task_type: int, set_time: str, set_times: int, group_ids: list[str], messages: list[dict]) -> None:
-        func = self.scheduler.function_registry[list(self.scheduler.function_registry.keys())[3]]
-        self.set_task(task_type, func, (group_ids, format_messages(messages)), set_time, set_times)
+    def __init__(self, scheduler: TaskScheduler, reply: Reply) -> None:
+        self.scheduler = scheduler
+        self.reply = reply
 
     def to_open(self, msgs: Message) -> None:
-        text = msgs.messages[0]["data"]["text"].strip()
-        cmd_list = text.split(" ")
-
-        if text == self.PRE_COMMAND:
-            show_menu(msgs)
+        segments = msgs.messages
+        text = segments[0]["data"]["text"] if segments and segments[0]["type"] == Type.Msg.text else ""
+        parts = text.split(maxsplit=2)
+        if not parts or parts[0] != self.PRE_COMMAND:
+            self._send_text(msgs, "命令错误！")
+            return
+        if len(parts) == 1:
+            self._send_text(msgs, SCHEDULER_MENU)
             return
 
-        flag = True
-
-        if cmd_list[1] == "添加":
-            flag = self._add_task_from_command(cmd_list, msgs)
-        elif cmd_list[1] == "删除":
-            flag = self.scheduler.remove_task(int(cmd_list[2]))
-        elif cmd_list[1] == "暂停":
-            flag = self.scheduler.pause_task(int(cmd_list[2]))
-        elif cmd_list[1] == "恢复":
-            flag = self.scheduler.resume_task(int(cmd_list[2]))
-        elif cmd_list[1] == "查看任务列表":
-            self._send_text(msgs, self.scheduler.list_tasks(), at=True)
+        action = parts[1]
+        arguments = parts[2] if len(parts) == 3 else ""
+        success = False
+        if action == "添加":
+            success = self._add_task_from_command(arguments, segments)
+        elif action == "查看任务列表" and not arguments:
+            self._send_text(msgs, format_task_list(self.scheduler.list_tasks()))
             return
-        elif cmd_list[1] == "查看任务详细":
-            self._send_task_detail(msgs, int(cmd_list[2]))
-            return
-        elif cmd_list[1] == "清空已完成任务":
-            self.scheduler.remove_all_completed_task()
-        else:
-            flag = False
+        elif action == "清空已完成任务" and not arguments:
+            success = self.scheduler.remove_all_completed_task()
+        elif action in {"删除", "暂停", "恢复", "查看任务详细"} and re.fullmatch(r"[0-9]+", arguments.strip()):
+            try:
+                task_id = int(arguments)
+            except ValueError:
+                pass
+            else:
+                if action == "查看任务详细":
+                    detail, messages = self.scheduler.show_detail(task_id)
+                    self._send_text(msgs, detail, messages or ())
+                    return
+                operations = {
+                    "删除": self.scheduler.remove_task,
+                    "暂停": self.scheduler.pause_task,
+                    "恢复": self.scheduler.resume_task,
+                }
+                success = operations[action](task_id)
 
-        self._send_text(msgs, "操作成功！" if flag else "命令错误！", at=msgs.is_group)
+        self._send_text(msgs, "操作成功！" if success else "命令错误！")
 
-    def _send_task_detail(self, msgs: Message, task_id: int) -> None:
-        detail, messages = self.scheduler.show_detail(task_id)
-        flag = messages is not None
-        send_list = [(Type.Msg.text, detail)]
-        if flag:
-            send_list.extend(messages)
-        if msgs.is_group:
-            send_list.insert(0, (Type.Msg.text, "\n"))
-            send_list.insert(0, (Type.Msg.at, msgs.user_id))
-            reply.send_group_msg(group_id=msgs.group_id, messages=send_list)
-        else:
-            reply.send_private_msg(user_id=msgs.user_id, messages=send_list)
-
-    def _add_task_from_command(self, cmd_list: list[str], msgs: Message) -> bool:
+    def _add_task_from_command(self, arguments: str, segments: list[dict]) -> bool:
         try:
-            if cmd_list[2] in {"1", "2"}:
-                return self._add_single_target_task(cmd_list, msgs)
-            if cmd_list[2] in {"3", "4"}:
-                return self._add_multi_target_task(cmd_list, msgs)
-            return False
-        except Exception:
-            return False
+            target_type, schedule, parameters = arguments.split(maxsplit=2)
+            if schedule == "3":
+                weekday_text, parameters = parameters.split(maxsplit=1)
+                weekday = int(weekday_text)
+                if not 1 <= weekday <= 7:
+                    return False
 
-    @staticmethod
-    def _message_with_text(msgs: Message, text: str) -> Message:
-        msg = copy.deepcopy(msgs)
-        msg.messages[0]["data"]["text"] = text
-        return msg
-
-    def _add_single_target_task(self, cmd_list: list[str], msgs: Message) -> bool:
-        if cmd_list[3] in {"1", "2"}:
-            set_time = cmd_list[4]
-            set_times = int(cmd_list[5])
-            target_id = cmd_list[6]
-            text = " ".join(cmd_list[7:])
-            msg = self._message_with_text(msgs, text)
-            if cmd_list[2] == "1":
-                self.add_to_user(int(cmd_list[3]), set_time, set_times, target_id, msg.messages)
-            else:
-                self.add_to_group(int(cmd_list[3]), set_time, set_times, target_id, msg.messages)
-            return True
-        if cmd_list[3] == "3":
-            set_time = f"{int(cmd_list[4])} {cmd_list[5]}"
-            set_times = int(cmd_list[6])
-            target_id = cmd_list[7]
-            text = " ".join(cmd_list[8:])
-            msg = self._message_with_text(msgs, text)
-            if cmd_list[2] == "1":
-                self.add_to_user(int(cmd_list[3]), set_time, set_times, target_id, msg.messages)
-            else:
-                self.add_to_group(int(cmd_list[3]), set_time, set_times, target_id, msg.messages)
-            return True
-        return False
-
-    def _add_multi_target_task(self, cmd_list: list[str], msgs: Message) -> bool:
-        if cmd_list[3] in {"1", "2"}:
-            set_time = cmd_list[4]
-            set_times = int(cmd_list[5])
-            target_ids = cmd_list[6].split(",")
-            if any(not re.match(r"^\d+$", target_id) for target_id in target_ids):
+            time_text, count_text, target_and_body = parameters.split(maxsplit=2)
+            count = int(count_text)
+            if count <= 0:
                 return False
-            text = " ".join(cmd_list[7:])
-            msg = self._message_with_text(msgs, text)
-            if cmd_list[2] == "3":
-                self.add_to_users(int(cmd_list[3]), set_time, set_times, target_ids, msg.messages)
-            else:
-                self.add_to_groups(int(cmd_list[3]), set_time, set_times, target_ids, msg.messages)
-            return True
-        if cmd_list[3] == "3":
-            set_time = f"{int(cmd_list[4])} {cmd_list[5]}"
-            set_times = int(cmd_list[6])
-            target_ids = cmd_list[7].split(",")
-            if any(not re.match(r"^\d+$", target_id) for target_id in target_ids):
-                return False
-            text = " ".join(cmd_list[8:])
-            msg = self._message_with_text(msgs, text)
-            if cmd_list[2] == "3":
-                self.add_to_users(int(cmd_list[3]), set_time, set_times, target_ids, msg.messages)
-            else:
-                self.add_to_groups(int(cmd_list[3]), set_time, set_times, target_ids, msg.messages)
-            return True
-        return False
 
-    @staticmethod
-    def _send_text(msgs: Message, text: str, *, at: bool = False) -> None:
-        if msgs.is_group:
-            messages = [(Type.Msg.text, "\n"), (Type.Msg.text, text)]
-            if at:
-                messages.insert(0, (Type.Msg.at, msgs.user_id))
-            reply.send_group_msg(group_id=msgs.group_id, messages=messages)
+            if schedule == "1":
+                interval = int(time_text)
+                if interval <= 0:
+                    return False
+            elif schedule in {"2", "3"}:
+                if not re.fullmatch(r"[0-9]{2}:[0-9]{2}:[0-9]{2}", time_text):
+                    return False
+                when = time.fromisoformat(time_text)
+            else:
+                return False
+        except ValueError:
+            return False
+
+        function = {"1": "to_user", "2": "to_group", "3": "to_users", "4": "to_groups"}.get(target_type)
+        if function is None:
+            return False
+        target_text, *body = re.split(r"\s", target_and_body, maxsplit=1)
+        multiple = target_type in {"3", "4"}
+        targets = target_text.split(",") if multiple else [target_text]
+        if not all(re.fullmatch(r"[0-9]+", target) for target in targets):
+            return False
+
+        first, *rest = segments
+        first = {**first, "data": {**first["data"], "text": body[0] if body else ""}}
+        try:
+            messages = format_messages([first, *rest])
+        except OSError:
+            return False
+        args = (targets if multiple else target_text, messages)
+
+        if schedule == "1":
+            task_id = self.scheduler.add_interval_task(function=function, args=args, interval_seconds=interval, count=count)
+        elif schedule == "2":
+            task_id = self.scheduler.add_daily_task(function=function, args=args, daily_time=when, count=count)
         else:
-            reply.send_private_msg(user_id=msgs.user_id, messages=[(Type.Msg.text, text)])
+            task_id = self.scheduler.add_weekly_task(function=function, args=args, weekly_day=weekday, weekly_time=when, count=count)
+        return task_id is not None
 
+    def _send_text(self, msgs: Message, text: str, extra_messages: Iterable[tuple[str, str]] = ()) -> None:
+        messages = [(Type.Msg.text, text), *extra_messages]
+        if msgs.is_group:
+            messages = [(Type.Msg.at, msgs.user_id), (Type.Msg.text, "\n"), *messages]
+            self.reply.send_group_msg(group_id=msgs.group_id, messages=messages)
+        else:
+            self.reply.send_private_msg(user_id=msgs.user_id, messages=messages)

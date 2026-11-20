@@ -58,6 +58,7 @@ class CliCommandRouter:
             "messages": self._messages,
             "command": self._command,
             "plugin": self._plugin,
+            "scheduler": self._scheduler,
             "tables": self._tables,
             "table": self._table,
         }
@@ -87,6 +88,10 @@ class CliCommandRouter:
     def _plugin(self, args: list[str]) -> None:
         self.require_no_args(args, "plugin")
         self.navigator.open_table_tui("plugin_state")
+
+    def _scheduler(self, args: list[str]) -> None:
+        self.require_no_args(args, "scheduler")
+        self.navigator.open_scheduler_tui(self.bot_controller.get_scheduler_admin)
 
     def _tables(self, args: list[str]) -> None:
         self.require_no_args(args, "tables")

@@ -2,12 +2,9 @@ from __future__ import annotations
 
 import ast
 import copy
-from datetime import datetime, timedelta
-from enum import Enum
 from pathlib import Path
 import random
 import re
-import sched
 import threading
 import time
 from types import SimpleNamespace
@@ -30,17 +27,10 @@ def definitions(path: str, **bindings):
 
 class PluginRegressionTests(unittest.TestCase):
     def scheduler_types(self):
-        models = definitions(
-            "plugins/scheduler/services/task_models.py",
-            time=time, threading=threading, datetime=datetime, timedelta=timedelta, Enum=Enum,
-        )
-        service = definitions(
-            "plugins/scheduler/services/task_scheduler.py",
-            sched=sched, time=time, threading=threading,
-            ScheduledTask=models.ScheduledTask, TaskType=models.TaskType,
-            TaskStatus=models.TaskStatus, SchedulerStateStore=Mock(),
-        )
-        return models, service.TaskScheduler()
+        from plugins.scheduler.services import task_models
+        from plugins.scheduler.services.task_scheduler import TaskScheduler
+
+        return task_models, TaskScheduler(Mock(), Mock())
 
     def test_delete_running_task_prevents_rescheduling(self):
         models, service = self.scheduler_types()
@@ -92,20 +82,45 @@ class PluginRegressionTests(unittest.TestCase):
                 self.assertEqual(restored.next_run, 4600)
 
     def test_scheduler_preserves_entire_message_for_every_target_and_schedule(self):
-        module = definitions("plugins/scheduler/features/controller.py", copy=copy, re=re)
-        for target in range(1, 5):
-            for schedule in range(1, 4):
-                with self.subTest(target=target, schedule=schedule):
-                    controller = module.SchedulerController.__new__(module.SchedulerController)
-                    controller._send_text = Mock()
-                    method = ("add_to_user", "add_to_group", "add_to_users", "add_to_groups")[target - 1]
-                    callback = Mock()
-                    setattr(controller, method, callback)
-                    when = "60" if schedule == 1 else "12:00:00" if schedule == 2 else "1 12:00:00"
-                    text = f"#定时消息 添加 {target} {schedule} {when} 2 123 晚上八点  开会讨论 hello world"
-                    msg = SimpleNamespace(messages=[{"data": {"text": text}}], is_group=True)
+        from datetime import time as clock_time
+
+        from plugins.scheduler.features.controller import SchedulerController
+
+        targets = (
+            (1, "to_user", "123", "123"),
+            (2, "to_group", "123", "123"),
+            (3, "to_users", "123,456", ["123", "456"]),
+            (4, "to_groups", "123,456", ["123", "456"]),
+        )
+        schedules = (
+            ("1 60", "add_interval_task", {"interval_seconds": 60}),
+            ("2 12:00:00", "add_daily_task", {"daily_time": clock_time(12)}),
+            ("3 1 12:00:00", "add_weekly_task", {"weekly_day": 1, "weekly_time": clock_time(12)}),
+        )
+        body = " 晚上八点  开会讨论 hello world "
+        for target, function, recipients, expected_recipients in targets:
+            for schedule, method, timing in schedules:
+                with self.subTest(target=target, schedule=method):
+                    scheduler, reply = Mock(), Mock()
+                    controller = SchedulerController(scheduler, reply)
+                    text = f"#定时消息 添加 {target} {schedule} 2 {recipients} {body}"
+                    msg = SimpleNamespace(
+                        messages=[
+                            {"type": "text", "data": {"text": text}},
+                            {"type": "face", "data": {"id": "14"}},
+                            {"type": "text", "data": {"text": "  别迟到"}},
+                        ],
+                        is_group=True, group_id="group", user_id="user",
+                    )
                     controller.to_open(msg)
-                    self.assertEqual(callback.call_args.args[-1][0]["data"]["text"], "晚上八点  开会讨论 hello world")
+                    getattr(scheduler, method).assert_called_once_with(
+                        function=function, count=2, **timing,
+                        args=(expected_recipients, [("text", body), ("face", "14"), ("text", "  别迟到")]),
+                    )
+                    self.assertEqual(msg.messages[0]["data"]["text"], text)
+                    reply.send_group_msg.assert_called_once_with(
+                        group_id="group", messages=[("at", "user"), ("text", "\n"), ("text", "操作成功！")],
+                    )
 
     def test_ai_failed_answer_and_failed_error_notice_release_user(self):
         from plugins.ai_talk.services import executor

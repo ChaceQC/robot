@@ -31,7 +31,7 @@ class TableDetailPresenter:
         if table_name in PLUGIN_TABLES:
             text.append("\n快捷键：e 修改启用配置，l 请求重载，c 清除本行重载标记", style="yellow")
         elif table_name == "scheduled_state":
-            text.append("\n只读快照。请使用机器人命令 #定时消息 管理任务。", style="yellow")
+            text.append("\n只读快照。请使用 CLI 的 scheduler 或 QQ 的 #定时消息 管理任务。", style="yellow")
         else:
             text.append("\n快捷键：n 新增，u 编辑，d 删除", style="yellow")
         return title, text

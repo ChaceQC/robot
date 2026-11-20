@@ -11,6 +11,7 @@ from robot_terminal.services.database import DbManager
 
 if TYPE_CHECKING:
     from robot_core.application.bot import Bot
+    from robot_core.application.scheduler_admin import SchedulerAdmin
 
 
 class BotLifecycleController:
@@ -23,6 +24,10 @@ class BotLifecycleController:
         self.bot: Bot | None = None
         self.bot_thread: threading.Thread | None = None
         self.bot_lock = threading.RLock()
+
+    def get_scheduler_admin(self) -> SchedulerAdmin | None:
+        bot = self.bot
+        return bot.scheduler_admin if bot is not None else None
 
     def start(self) -> None:
         with self.bot_lock:

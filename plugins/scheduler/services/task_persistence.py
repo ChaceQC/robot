@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from robot_core.persistence.storage import get_storage
 from plugins.scheduler.services.task_models import ScheduledTask
+from robot_core.persistence.storage import SQLiteStorage
 
 
 class SchedulerStateStore:
-    def __init__(self) -> None:
-        self.storage = get_storage()
+    def __init__(self, storage: SQLiteStorage) -> None:
+        self.storage = storage
 
     def save(self, next_id: int, tasks: dict[int, ScheduledTask]) -> None:
         tasks_data: list[Any] = [next_id]

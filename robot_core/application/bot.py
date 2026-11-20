@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from robot_core.application.factory import BotServiceFactory
+from robot_core.application.scheduler_admin import SchedulerAdmin
 from robot_core.commands.command import Command
 from robot_core.observability import logger
 from robot_core.persistence.storage import SQLiteStorage
@@ -29,6 +30,7 @@ class Bot(Command):
         self.config = services.config
         self.storage = services.storage
         self.reply = services.reply
+        self.scheduler_admin = SchedulerAdmin()
         self.email_notifier = services.email_notifier
         self.message_display_names = services.display_names
         self.message_reply_resolver = services.reply_resolver

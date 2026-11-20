@@ -19,6 +19,8 @@ uv run --no-sync robot-cli
 
 在 `robot>` 中使用 `bot start`、`bot status`、`bot stop` 管理运行。输入 `plugin` 或 `table <表名>` 打开管理界面，Bot 停止后仍可查看和管理 SQLite 数据。`bot restart` 会等待当前实例退出，再读取配置并启动新实例。更新代码后，请退出并重新运行前台命令或管理终端。
 
+在 CLI 中启动 Bot 后，输入 `scheduler` 查看在线定时任务。选中一行，按 `p` 暂停、`u` 恢复、`d` 删除，按 `q` 返回。QQ 的 `#定时消息` 命令操作同一批任务。离线时可用 `table scheduled_state` 查看已保存的只读快照。
+
 `uv run --no-sync robot-cli --check-build` 只读取插件清单、入口和命令声明。发现校验错误时，命令以非零状态退出。
 
 NapCat 连接使用既有 `config.ini` 和 `ROBOT_*` 环境覆盖，模型凭据通过对应进程的环境变量提供。不要把凭据写入对话、文档或提交文件。
