@@ -159,6 +159,30 @@ flowchart LR
 
 验收通过后记录这一版的 Git 提交和验证命令。它是后续消息及后台任务改造的回退点。 [既有调度回归](../tests/test_plugin_regressions.py)
 
+### A02 本地验收
+
+实现提交 `1cd800d` 是 A02 的回退点。验收使用临时 SQLite、模拟时钟和模拟 NapCat。
+
+- 两个调度实例分别使用自己的库和发送端。A00b 快照恢复后保留任务 ID、发送函数名、暂停状态和未到期的执行时间，缺少 `next_run` 的旧任务重新排期。删除待发任务后，推进时钟再保存，任务没有投递，也没有出现在快照中。 [旧快照与隔离验收](../tests/test_architecture_a00_baseline.py)
+- 用同一份旧快照分别通过 QQ 命令和直接业务调用暂停、恢复、删除任务，三个步骤保存的结果逐项一致。每日和每周任务的时间参数可以写入并读回旧快照格式。
+- 前台入口通过模拟 WebSocket 处理 QQ 查询、暂停和恢复。样本任务到期后发送一次，退出后重新打开库，核对该任务的已完成状态和计次。 [前台验收](../tests/test_architecture_a02_foreground.py)
+- CLI 的 `scheduler` 使用在线调度器。终端暂停后，QQ 查到同一状态。重启后，暂停状态和仍在等待的任务时间都可恢复。终端恢复并删除任务后，重载等待旧实例的在途发送结束，新实例读取到一次执行结果。重载前取得的命令处理器无法覆盖新快照。停止 Bot 后仍能查看 `scheduled_state` 快照。 [CLI 与重载验收](../tests/test_architecture_a02_cli.py)
+
+在项目目录运行以下命令，6 项定向用例和 64 项静态功能检查通过。
+
+```powershell
+$a02Cases = @(
+    'tests.test_architecture_a00_baseline'
+    'tests.test_architecture_a02_cli'
+    'tests.test_architecture_a02_foreground'
+    'tests.test_plugin_regressions.PluginRegressionTests.test_delete_running_task_prevents_rescheduling'
+    'tests.test_plugin_regressions.PluginRegressionTests.test_restore_interval_preserves_due_time_and_handles_old_snapshots'
+    'tests.test_plugin_regressions.PluginRegressionTests.test_scheduler_preserves_entire_message_for_every_target_and_schedule'
+)
+uv run --no-sync python -X utf8 -B -m unittest @a02Cases
+uv run --no-sync robot-cli --check-build
+```
+
 ## A03 明确消息入口与路由
 
 ### A03a 确定内部事件字段
