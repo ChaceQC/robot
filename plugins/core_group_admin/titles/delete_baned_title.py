@@ -4,7 +4,7 @@ from robot_napcat.message import Message
 from robot_core.foundation.types import Type
 from robot_napcat.api.utils import reply
 
-from plugins.core_group_admin.services.title_rules import baned_titles, delete_baned_title
+from plugins.core_group_admin.services.title_rules import delete_baned_title, get_baned_titles
 
 
 def handle(msgs: Message) -> None:
@@ -13,7 +13,7 @@ def handle(msgs: Message) -> None:
 
     text = msgs.messages[0]["data"]["text"]
     baned_title = text.split("#删除头衔违禁词 ", 1)[1].strip()
-    if baned_title not in baned_titles:
+    if baned_title not in get_baned_titles():
         reply.send_group_msg(
             group_id=msgs.group_id,
             messages=[

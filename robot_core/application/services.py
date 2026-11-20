@@ -32,8 +32,9 @@ class BotPluginCoordinator:
 
     def start(self) -> None:
         with self._lifecycle_lock:
-            if self.manager is None or self._stop_requested.is_set():
+            if self.manager is None or self._stop_requested.is_set() or self._sync_thread is not None:
                 return
+            self.manager.start()
             self._sync_thread = threading.Thread(
                 target=self._sync_loop, args=(self.manager,), name="robot-plugin-sync", daemon=True,
             )

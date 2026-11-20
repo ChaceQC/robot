@@ -12,12 +12,18 @@ class ReplyProxy:
     """
 
     def __init__(self) -> None:
-        self._target = Reply()
+        self._target: Reply | None = None
 
     def bind(self, target: Reply) -> None:
         self._target = target
 
+    def unbind(self, target: Reply) -> None:
+        if self._target is target:
+            self._target = None
+
     def __getattr__(self, name: str):
+        if self._target is None:
+            self._target = Reply()
         return getattr(self._target, name)
 
 
@@ -26,3 +32,7 @@ reply = ReplyProxy()
 
 def bind_reply(target: Reply) -> None:
     reply.bind(target)
+
+
+def unbind_reply(target: Reply) -> None:
+    reply.unbind(target)

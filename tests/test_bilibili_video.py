@@ -309,10 +309,7 @@ class BilibiliHandlerTests(unittest.TestCase):
             fake_client.download_video.return_value = video_path
 
             with (
-                patch(
-                    "plugins.media.bilibili.video.storage.feature_items",
-                    return_value={"1013277263"},
-                ),
+                patch("plugins.media.bilibili.video.get_storage") as get_storage,
                 patch(
                     "plugins.media.bilibili.video.BilibiliClient",
                     return_value=fake_client,
@@ -322,6 +319,7 @@ class BilibiliHandlerTests(unittest.TestCase):
                 ) as set_message,
                 patch("plugins.media.bilibili.video.reply.send_group_msg"),
             ):
+                get_storage.return_value.feature_items.return_value = [message.group_id]
                 client_class.canonical_url.return_value = (
                     "https://www.bilibili.com/video/BV1rh4y1u7pd/"
                 )

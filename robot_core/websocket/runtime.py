@@ -4,6 +4,7 @@ import asyncio
 import concurrent.futures
 import contextlib
 import threading
+from collections.abc import Callable
 from typing import Any
 
 import websockets
@@ -69,7 +70,7 @@ class WebSocketRuntime:
         bind_api_transport = getattr(self.host.reply, "bind_api_transport", None)
         if callable(bind_api_transport):
             bind_api_transport(self.api_transport)
-        self.handshake_service = WebSocketHandshakeService(host)
+        self.handshake_service = WebSocketHandshakeService()
         self.receive_loop = WebSocketReceiveLoop(
             host,
             self.executor,
@@ -115,12 +116,14 @@ class WebSocketRuntime:
         async with websockets.connect(self.host.ws_url, max_size=None) as websocket:
             self._active_websocket = websocket
             self._reconnect_requested.clear()
-            await self.handshake_service.perform(websocket)
+            first_event = await self.handshake_service.perform(websocket)
             self.send_service.bind(self.loop)
             send_task = asyncio.create_task(self.send_service.worker(websocket))
             self._mark_websocket_connected()
             log.info("WebSocket 连接已建立")
             try:
+                if first_event is not None:
+                    self.receive_loop.dispatch(first_event, self.loop)
                 await self.receive_loop.run(websocket, self.loop)
             finally:
                 self.send_service.unbind()
@@ -130,11 +133,18 @@ class WebSocketRuntime:
                     await send_task
                 self._active_websocket = None
 
-    def run(self) -> None:
+    async def _run(self, stop_application: Callable[[], None]) -> None:
+        connection = asyncio.create_task(self.start())
         try:
-            asyncio.run(self.start())
-        except KeyboardInterrupt:
-            log.info("收到 KeyboardInterrupt，机器人退出")
+            await asyncio.shield(connection)
+        except asyncio.CancelledError:
+            log.info("收到 KeyboardInterrupt，正在停止机器人")
+            await asyncio.to_thread(stop_application)
+            await connection
+
+    def run(self, stop_application: Callable[[], None]) -> None:
+        try:
+            asyncio.run(self._run(stop_application))
         except Exception as exc:
             log.exception("机器人运行异常: %s", exc)
         finally:
@@ -142,7 +152,12 @@ class WebSocketRuntime:
             self._active_websocket = None
             self.send_service.unbind()
             self.api_transport.fail_pending("NapCat WebSocket Runtime 已停止")
-            self.executor.shutdown(wait=False, cancel_futures=True)
+
+    def stop_dispatch(self) -> None:
+        self.receive_loop.stop_dispatch()
+
+    def drain_events(self) -> None:
+        self.executor.shutdown(wait=True, cancel_futures=True)
 
     def request_reconnect(self, reason: str) -> None:
         if self._stop_requested.is_set():

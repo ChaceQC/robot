@@ -16,9 +16,8 @@ from robot_terminal.services.database import DbManager
 
 class RobotShell:
     def __init__(self) -> None:
-        self.db = DbManager()
         self.bot_controller = BotLifecycleController(console)
-        self.navigator = CliTuiNavigator(self.db, console)
+        self.navigator = CliTuiNavigator(lambda: self.db, console)
         self.presenter = CliPresenter()
         self.router = CliCommandRouter(
             console=console,
@@ -30,6 +29,10 @@ class RobotShell:
         self.history_path.parent.mkdir(parents=True, exist_ok=True)
         self.command_names = self.presenter.command_names
         self.session: PromptSession | None = None
+
+    @property
+    def db(self) -> DbManager:
+        return self.bot_controller.db
 
     def get_session(self) -> PromptSession:
         if self.session is None:
@@ -58,8 +61,8 @@ class RobotShell:
         return self.presenter.command_hint(text)
 
     def run(self, initial_commands: list[str] | None = None) -> None:
-        self.banner()
         try:
+            self.banner()
             for line in initial_commands or []:
                 if not self.dispatch_safely(line):
                     return

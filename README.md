@@ -4,14 +4,24 @@
 
 ## 启动
 
-在项目目录安装锁定依赖并进入管理终端：
+在项目目录安装或同步锁定依赖后，可以在前台运行 Bot。按 Ctrl+C 会等待已开始的定时发送收尾，再断开 NapCat。
 
 ```powershell
 uv sync --locked
+uv run --no-sync robot run
+```
+
+也可以打开管理终端。
+
+```powershell
 uv run --no-sync robot-cli
 ```
 
-在 `robot>` 中使用 `bot start`、`bot status`、`bot stop` 管理运行；`tui` 打开管理界面。NapCat 连接使用既有 `config.ini` 和 `ROBOT_*` 环境覆盖，模型凭据通过对应进程的环境变量提供。不要把凭据写入对话、文档或提交文件。
+在 `robot>` 中使用 `bot start`、`bot status`、`bot stop` 管理运行。输入 `plugin` 或 `table <表名>` 打开管理界面，Bot 停止后仍可查看和管理 SQLite 数据。`bot restart` 会等待当前实例退出，再读取配置并启动新实例。更新代码后，请退出并重新运行前台命令或管理终端。
+
+`uv run --no-sync robot-cli --check-build` 只读取插件清单、入口和命令声明。发现校验错误时，命令以非零状态退出。
+
+NapCat 连接使用既有 `config.ini` 和 `ROBOT_*` 环境覆盖，模型凭据通过对应进程的环境变量提供。不要把凭据写入对话、文档或提交文件。
 
 使用 52vmy 服务的插件从 `ROBOT_VMY_API_TOKEN` 或本地 `config.ini` 的 `[Vmy]` / `api_token` 读取凭据。B 站登录 Cookie 放在本地 `plugins/media/bilibili/cookies.txt`。这些本地配置不随仓库提交。
 

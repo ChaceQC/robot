@@ -1,30 +1,26 @@
 from __future__ import annotations
 
 import threading
-from typing import Any
+from typing import TYPE_CHECKING
 
 from rich.console import Console
 
+from robot_core.application.factory import BotServiceFactory
 from robot_core.observability import logger as robot_logger
-from robot_terminal.cli_core.runtime import BotClassImporter, BotRuntimeReloader, NapCatReplyBinder
+from robot_terminal.services.database import DbManager
+
+if TYPE_CHECKING:
+    from robot_core.application.bot import Bot
 
 
 class BotLifecycleController:
     """CLI 后台 Bot 生命周期控制器。"""
 
-    def __init__(
-        self,
-        console: Console,
-        *,
-        importer: BotClassImporter | None = None,
-        reply_binder: NapCatReplyBinder | None = None,
-        runtime_reloader: BotRuntimeReloader | None = None,
-    ) -> None:
+    def __init__(self, console: Console) -> None:
         self.console = console
-        self.importer = importer or BotClassImporter()
-        self.reply_binder = reply_binder or NapCatReplyBinder()
-        self.runtime_reloader = runtime_reloader or BotRuntimeReloader()
-        self.bot: Any | None = None
+        factory = BotServiceFactory()
+        self.db = DbManager(factory.open_storage(), plugin_dir=factory.config.plugin_dir)
+        self.bot: Bot | None = None
         self.bot_thread: threading.Thread | None = None
         self.bot_lock = threading.RLock()
 
@@ -34,31 +30,36 @@ class BotLifecycleController:
                 self.console.print("[yellow]上一轮 Bot 线程仍在运行[/yellow]")
                 return
 
-            robot_logger.set_console_enabled(False)
             self.console.print("[cyan]正在初始化 Bot 并加载插件...[/cyan]")
-            try:
-                bot_cls = self.importer.import_bot_class()
-                bot = bot_cls()
-                self.reply_binder.bind(bot)
-                robot_logger.set_console_enabled(False)
-                with self.console.status("[green]加载插件中...[/green]"):
-                    bot.load_plugins()
-            except Exception:
-                robot_logger.set_console_enabled(True)
-                raise
+            factory = BotServiceFactory()
+            config = factory.config
+            storage = self.db.storage
+            if config.database_path != storage.database_path:
+                self.db = DbManager(factory.open_storage(), plugin_dir=config.plugin_dir)
+                storage.close()
+            elif config.plugin_dir != self.db.metadata_scanner.plugin_dir:
+                self.db = DbManager(storage, plugin_dir=config.plugin_dir)
 
-            thread = threading.Thread(target=bot.run, name="robot-bot", daemon=True)
+            bot = factory.create_bot(storage=self.db.storage)
+            thread = threading.Thread(target=self._run_bot, args=(bot,), name="robot-bot", daemon=True)
             self.bot = bot
             self.bot_thread = thread
+            robot_logger.set_console_enabled(False)
             thread.start()
             self.console.print("[green]Bot 已在后台启动；输入 messages 或 command 进入实时日志 TUI。[/green]")
+
+    @staticmethod
+    def _run_bot(bot: Bot) -> None:
+        try:
+            bot.run()
+        finally:
+            robot_logger.set_console_enabled(True)
 
     def stop(self, *, silent: bool = False) -> None:
         with self.bot_lock:
             bot = self.bot
             thread = self.bot_thread
             if bot is None or thread is None or not thread.is_alive():
-                robot_logger.set_console_enabled(True)
                 if not silent:
                     self.console.print("[yellow]Bot 未运行[/yellow]")
                 self.bot = None
@@ -67,25 +68,18 @@ class BotLifecycleController:
 
             if not silent:
                 self.console.print("[cyan]正在停止 Bot...[/cyan]")
-            bot.stop()
-            thread.join(timeout=5)
-            if thread.is_alive():
-                if not silent:
-                    self.console.print("[yellow]Bot 停止请求已发送，但线程仍在退出中[/yellow]")
-            else:
+            try:
+                bot.stop()
+            finally:
+                thread.join()
                 self.bot = None
                 self.bot_thread = None
-                robot_logger.set_console_enabled(True)
-                if not silent:
-                    self.console.print("[green]Bot 已停止[/green]")
+            if not silent:
+                self.console.print("[green]Bot 已停止[/green]")
 
     def restart(self) -> None:
-        self.console.print("[cyan]正在重启 Bot，并重新加载 bot/插件代码...[/cyan]")
+        self.console.print("[cyan]正在按最新配置重启 Bot...[/cyan]")
         self.stop(silent=True)
-        if self.bot_thread is not None:
-            self.console.print("[yellow]Bot 仍在退出中，等待停止后再重启[/yellow]")
-            return
-        self.runtime_reloader.reload()
         self.start()
 
     def status(self) -> None:
@@ -105,4 +99,7 @@ class BotLifecycleController:
     def shutdown(self) -> None:
         if self.bot_thread and self.bot_thread.is_alive():
             self.console.print("[cyan]退出 CLI 前停止后台 Bot...[/cyan]")
+        try:
             self.stop(silent=True)
+        finally:
+            self.db.storage.close()

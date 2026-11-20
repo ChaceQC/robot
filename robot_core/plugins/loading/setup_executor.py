@@ -23,11 +23,19 @@ class PluginSetupExecutor:
         if not callable(setup):
             raise RuntimeError("插件缺少 setup(context) 入口")
         try:
-            cleanup = setup(PluginContext(self.bot, plugin))
+            context = PluginContext(self.bot, plugin)
+            cleanup = setup(context)
             if cleanup is not None and not callable(cleanup):
                 raise TypeError("setup(context) 只能返回无参清理函数或 None")
         except Exception:
             self.bot.remove_plugin_commands(plugin.name)
             raise
         commands = len(self.bot._entries) - before
-        return LoadedPlugin(plugin.name, plugin.entry, commands, time.perf_counter() - start, cleanup)
+        return LoadedPlugin(
+            plugin.name,
+            plugin.entry,
+            commands,
+            time.perf_counter() - start,
+            cleanup,
+            tuple(context.startup_callbacks),
+        )

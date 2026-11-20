@@ -2,6 +2,7 @@ from __future__ import annotations
 
 
 CLI_COMMAND_NAMES = [
+    "bot",
     "start",
     "stop",
     "restart",
@@ -18,10 +19,10 @@ CLI_COMMAND_NAMES = [
 ]
 
 CLI_COMMAND_DESCRIPTIONS = [
-    ("start", "在当前 CLI 后台启动 bot"),
-    ("stop", "停止当前 CLI 后台 bot"),
-    ("restart", "重启后台 bot，并重新加载 bot/插件代码"),
-    ("status", "查看 bot 运行状态"),
+    ("bot start / start", "在当前 CLI 后台启动 Bot"),
+    ("bot stop / stop", "停止当前 CLI 后台 Bot"),
+    ("bot restart / restart", "按最新配置重启后台 Bot。更新代码后需重启 CLI"),
+    ("bot status / status", "查看 Bot 运行状态"),
     ("messages", "进入 message 实时日志 TUI；TUI 内可切换到 command/all"),
     ("command", "进入 command 实时日志 TUI；TUI 内可切换到 messages/all"),
     ("plugin", "进入插件管理 TUI"),
@@ -32,9 +33,10 @@ CLI_COMMAND_DESCRIPTIONS = [
 ]
 
 CLI_COMMAND_HINTS = {
+    "bot": "子命令：start、stop、restart、status（按 Tab 补全）",
     "start": "无参数：启动 bot",
     "stop": "无参数：停止 bot",
-    "restart": "无参数：停止并重新启动 bot，清理 bot/插件 import 缓存后加载最新代码",
+    "restart": "无参数：按最新配置重启后台 Bot。更新代码后需重启 CLI",
     "status": "无参数：查看 bot 状态",
     "messages": "无参数：进入 message 实时日志 TUI；TUI 内按 o 看 command，按 a 看 all",
     "command": "无参数：进入 command 实时日志 TUI；TUI 内按 m 看 messages，按 a 看 all",

@@ -35,13 +35,26 @@ class CliCommandRouter:
             self.require_no_args(args, cmd)
             self.console.print("[yellow]退出[/yellow]")
             return False
+        bot_actions = {
+            "start": self.bot_controller.start,
+            "stop": self.bot_controller.stop,
+            "restart": self.bot_controller.restart,
+            "status": self.bot_controller.status,
+        }
+        if cmd == "bot":
+            action = bot_actions.get(args[1].lower()) if len(args) == 2 else None
+            if action is None:
+                raise ValueError("用法：bot <start|status|stop|restart>")
+            action()
+            return True
+        action = bot_actions.get(cmd)
+        if action is not None:
+            self.require_no_args(args, cmd)
+            action()
+            return True
         handlers: dict[str, Callable[[list[str]], None]] = {
             "help": self._help,
             "clear": self._clear,
-            "start": self._start,
-            "stop": self._stop,
-            "restart": self._restart,
-            "status": self._status,
             "messages": self._messages,
             "command": self._command,
             "plugin": self._plugin,
@@ -62,22 +75,6 @@ class CliCommandRouter:
     def _clear(self, args: list[str]) -> None:
         self.require_no_args(args, "clear")
         os.system("cls" if os.name == "nt" else "clear")
-
-    def _start(self, args: list[str]) -> None:
-        self.require_no_args(args, "start")
-        self.bot_controller.start()
-
-    def _stop(self, args: list[str]) -> None:
-        self.require_no_args(args, "stop")
-        self.bot_controller.stop()
-
-    def _restart(self, args: list[str]) -> None:
-        self.require_no_args(args, "restart")
-        self.bot_controller.restart()
-
-    def _status(self, args: list[str]) -> None:
-        self.require_no_args(args, "status")
-        self.bot_controller.status()
 
     def _messages(self, args: list[str]) -> None:
         self.require_no_args(args, "messages")

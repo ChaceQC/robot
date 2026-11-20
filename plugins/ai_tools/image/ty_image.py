@@ -8,10 +8,9 @@ import requests
 from robot_napcat.message import Message
 from robot_core.foundation.types import Type
 from robot_napcat.api.utils import reply
-from robot_core.persistence.storage import get_storage
+from robot_core.persistence.storage import SQLiteStorage, get_storage
 
 
-storage = get_storage()
 painting = False
 img_lock = threading.Lock()
 MODEL = "wan2.6-t2i"
@@ -31,7 +30,7 @@ def _send_text(msg: Message, text: str) -> None:
         reply.send_private_msg(user_id=msg.user_id, messages=[(Type.Msg.text, text)])
 
 
-def _save_counts(counts: dict[str, int]) -> None:
+def _save_counts(storage: SQLiteStorage, counts: dict[str, int]) -> None:
     for user_id, count in counts.items():
         storage.set_counter("to_img", user_id, int(count))
 
@@ -77,11 +76,12 @@ def _request_to_img(prompt: str) -> tuple[bool, str, str | None]:
 
 
 def _text_to_img(msg: Message, prompt: str) -> tuple[bool, str]:
+    storage = get_storage()
     counts = storage.counters("to_img")
     global painting
     with img_lock:
         counts.setdefault(msg.user_id, 0)
-        _save_counts(counts)
+        _save_counts(storage, counts)
         if painting:
             return False, "生图排队中，请稍后再试！"
         if msg.user_id != msg.self_id and counts[msg.user_id] >= 10:
@@ -95,7 +95,7 @@ def _text_to_img(msg: Message, prompt: str) -> tuple[bool, str]:
             return False, message
         with img_lock:
             counts[msg.user_id] += 1
-            _save_counts(counts)
+            _save_counts(storage, counts)
         return True, result
     except Exception:
         return False, "图片生成失败!"

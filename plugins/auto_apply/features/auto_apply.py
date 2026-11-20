@@ -12,12 +12,11 @@ from robot_napcat.api.utils import reply
 from robot_core.persistence.storage import get_storage
 
 
-storage = get_storage()
 save_refused_lock = threading.Lock()
 
 
 def _supported_groups() -> list[str]:
-    return storage.feature_items("auto_apply_group")
+    return get_storage().feature_items("auto_apply_group")
 
 
 def _parse_question_and_answer(text: str) -> tuple[str, str]:
@@ -31,13 +30,10 @@ def _digit_sum_string(n: int) -> int:
     return sum(int(digit) for digit in str(n))
 
 
-def _refusals() -> dict[str, dict]:
-    return storage.all_refusals()
-
-
 def _save_refusal(user_id: str, enabled: bool = True) -> None:
     with save_refused_lock:
-        data = _refusals()
+        storage = get_storage()
+        data = storage.all_refusals()
         if user_id in data:
             data[user_id]["times"] += 1
             data[user_id]["time"] = datetime.now().timestamp()
@@ -55,7 +51,7 @@ def _save_refusal(user_id: str, enabled: bool = True) -> None:
 
 
 def _is_black(user_id: str) -> bool:
-    data = _refusals()
+    data = get_storage().all_refusals()
     yes = (
         user_id in data
         and data[user_id]["times"] >= 3

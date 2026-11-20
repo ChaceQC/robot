@@ -10,16 +10,13 @@ from robot_terminal.tui_core.logs.state import LogRenderState
 class TuiBaseDependencyBuilder:
     """TUI 基础依赖装配器。"""
 
-    def build(self) -> TuiBaseDependencies:
+    def build(self, db: DbManager) -> TuiBaseDependencies:
         return TuiBaseDependencies(
-            db=self.create_db(),
+            db=db,
             log_presenter=self.create_log_presenter(),
             table_presenter=self.create_table_presenter(),
             log_state=self.create_log_state(),
         )
-
-    def create_db(self) -> DbManager:
-        return DbManager()
 
     def create_log_presenter(self) -> LogPresenter:
         return LogPresenter()

@@ -4,7 +4,7 @@ from robot_napcat.message import Message
 from robot_core.foundation.types import Type
 from robot_napcat.api.utils import reply
 
-from plugins.core_group_admin.services.title_rules import baned_titles, normalize_mode
+from plugins.core_group_admin.services.title_rules import get_baned_titles, normalize_mode
 
 
 def handle(msgs: Message) -> None:
@@ -12,8 +12,8 @@ def handle(msgs: Message) -> None:
         return
 
     send_str = "违禁词列表：\n"
-    for index, title in enumerate(baned_titles, start=1):
-        mode = normalize_mode(baned_titles[title])
+    for index, (title, raw_mode) in enumerate(get_baned_titles().items(), start=1):
+        mode = normalize_mode(raw_mode)
         if mode == 1:
             send_str += f"{index}.【模糊】 "
         elif mode == 2:

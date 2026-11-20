@@ -126,28 +126,24 @@ class WebSocketSendService:
 class WebSocketHandshakeService:
     """WebSocket 首包握手服务。"""
 
-    def __init__(self, host: BotRuntimeHost) -> None:
-        self.host = host
-
-    async def perform(self, websocket: websockets.ClientConnection) -> None:
+    async def perform(self, websocket: websockets.ClientConnection) -> str | bytes | None:
         try:
             first_raw = await asyncio.wait_for(websocket.recv(), timeout=3)
         except asyncio.TimeoutError:
             log.info("WebSocket 未收到握手包，直接进入事件循环")
-            return
+            return None
 
         try:
             first_message = json.loads(first_raw)
-        except Exception:
-            self.host.process_pipeline(first_raw)
-            return
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return first_raw
 
         if isinstance(first_message, dict) and first_message.get("status") == "failed":
             raise CaptExceptions.out_ep(ErrorType.Connect_Error, "WebSocket 连接失败，请检查 token")
         if isinstance(first_message, dict) and first_message.get("post_type"):
-            self.host.process_pipeline(first_raw)
-            return
+            return first_raw
         log.info("WebSocket 握手响应: %s", first_message)
+        return None
 
 
 class WebSocketReceiveLoop:
@@ -164,6 +160,17 @@ class WebSocketReceiveLoop:
         self.executor = executor
         self.stop_requested = stop_requested
         self.api_transport = api_transport
+        self._dispatch_lock = threading.Lock()
+        self._accepting_events = True
+
+    def stop_dispatch(self) -> None:
+        with self._dispatch_lock:
+            self._accepting_events = False
+
+    def dispatch(self, raw_message: str | bytes, loop: asyncio.AbstractEventLoop) -> None:
+        with self._dispatch_lock:
+            if self._accepting_events:
+                loop.run_in_executor(self.executor, self.host.process_pipeline, raw_message)
 
     async def run(self, websocket: websockets.ClientConnection, loop: asyncio.AbstractEventLoop) -> None:
         while not self.stop_requested.is_set():
@@ -173,7 +180,7 @@ class WebSocketReceiveLoop:
                 continue
             if self.api_transport is not None and self.api_transport.resolve_raw(raw_message):
                 continue
-            loop.run_in_executor(self.executor, self.host.process_pipeline, raw_message)
+            self.dispatch(raw_message, loop)
 
 
 class WebSocketStartupReporter:
@@ -188,7 +195,7 @@ class WebSocketStartupReporter:
             "启动机器人 self_id=%s owner=%s ws=%s http=%s db=%s reply=%s:%s",
             self.host.self_id,
             self.host.owner_id,
-            self.host.ws_url,
+            self.host.ws_url.partition("?")[0],
             self.host.http_url,
             self.host.database_path,
             source_file,

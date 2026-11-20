@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from robot_core.configuration.config import Config
 from robot_napcat.api.client import NapCatClient
 from robot_napcat.message_parts.builder import MessageBuilder
 from robot_napcat.reply_parts.action_services import NapCatActionServices
@@ -19,8 +20,8 @@ class Reply(NapCatMessageSenderMixin, NapCatLookupMixin, NapCatActionMixin, NapC
     - `NapCatActionMixin`：点赞、群管理、请求处理等动作。
     """
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, config: Config | None = None) -> None:
+        super().__init__(config)
         self.message_builder = MessageBuilder(
             self_id=self.self_id,
             nickname_resolver=self._node_nickname,

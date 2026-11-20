@@ -28,7 +28,7 @@ class Command(PermissionService):
         config: Config | None = None,
     ) -> None:
         super().__init__(storage, config)
-        self.reply = reply or Reply()
+        self.reply = reply if reply is not None else Reply(self.config)
         self.command_router = CommandRouter(self)
         self.stats_recorder = MessageStatsRecorder(self.storage)
         self.command_executor = CommandExecutionService()

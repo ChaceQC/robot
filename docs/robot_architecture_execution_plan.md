@@ -112,13 +112,20 @@ flowchart LR
 
 依赖 `A01d`。将 CLI 的启动、停止和状态查询交给共同应用入口。 `bot restart` 在旧实例收尾后重新装配 Bot。同步更新帮助，说明重启实例会重新应用配置，代码更新随运行进程重启生效。待 CLI 入口跑通后移除由终端清理 `sys.modules` 的路径。
 
-验收时按 `start → status → stop → start → restart` 顺序操作，确认每次只有一个有效 Bot 实例，CLI 在 Bot 停止后仍能管理离线数据。 [CLI 启停](../robot_terminal/cli_core/bot_lifecycle.py) · [当前模块重载](../robot_terminal/cli_core/runtime.py)
+验收时按 `start → status → stop → start → restart` 顺序操作，确认每次只有一个有效 Bot 实例，CLI 在 Bot 停止后仍能管理离线数据。 [CLI 启停](../robot_terminal/cli_core/bot_lifecycle.py)
 
 ### A01f 让构建检查读取声明
 
 依赖 `A01b`。让 `robot-cli --check-build` 直接检查插件清单、入口文件和命令元数据，复用现有静态校验。运行时才能决定的注册规则用传入模拟依赖的定向用例核对。构建检查只做声明校验并保留失败退出码。
 
 验收时用一个完整清单和一个缺项清单核对退出码。执行检查不会构造真实 Bot、启动线程、调用 NapCat 或打开运行数据库。 [现有检查入口](../robot_terminal/cli/app/build_check.py) · [静态校验](../robot_core/plugins/validation/feature_manifest/validator.py)
+
+### A01 本地验收
+
+- 前台和 CLI 使用共同装配。用临时 SQLite 核对 Bot、终端和旧插件使用同一存储，Reply 和 Bot 读取同一份配置。构造 Bot 与收集调度命令时没有新增线程。启动、停用和退出时核对了统计与调度线程的生命周期。
+- 实际运行 `uv run --no-sync robot run` 连接本机模拟 NapCat，处理两条调度命令。第一项开始发送后按 Ctrl+C，并在停机期间回传响应。连接正常关闭，进程退出码为 0，快照中第一项执行一次，第二项仍待执行。
+- 执行 `bot start → bot status → bot stop → bot start → bot restart`，任一时刻仅有一个有效连接。停止期间可以管理插件状态。重启读取新配置并切换到新数据库路径。
+- `uv run --no-sync robot-cli --check-build` 检查了仓库中的 64 项静态功能。完整清单返回 0，缺少功能说明的清单返回 1。禁止启动线程、打开 SQLite、写文件和连接网络时，检查仍得到相同结果。
 
 ## A02 把调度做成第一个业务模块
 

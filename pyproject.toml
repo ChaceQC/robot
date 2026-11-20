@@ -33,6 +33,7 @@ dependencies = [
 ]
 
 [project.scripts]
+robot = "robot_core.application.entrypoint:main"
 robot-cli = "robot_terminal.cli:main"
 
 [build-system]

@@ -10,5 +10,5 @@ def setup(context) -> Callable[[], None]:
     controller = SchedulerController()
     controller.scheduler.load_tasks()
     scheduler.register(context, controller)
-    controller.scheduler.start()
+    context.on_start(controller.scheduler.start)
     return controller.scheduler.stop

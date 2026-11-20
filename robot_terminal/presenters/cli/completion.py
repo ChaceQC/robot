@@ -9,6 +9,7 @@ class CliCompletionPresenter:
     @staticmethod
     def tree() -> dict[str, object]:
         return {
+            "bot": {"start": None, "stop": None, "restart": None, "status": None},
             "start": None,
             "stop": None,
             "restart": None,

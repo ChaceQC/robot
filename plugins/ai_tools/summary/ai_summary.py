@@ -11,7 +11,6 @@ from robot_napcat.api.utils import reply
 from robot_core.persistence.storage import get_storage
 
 
-storage = get_storage()
 ai_summary_lock = threading.Lock()
 
 
@@ -45,7 +44,7 @@ def _format_history(data: list) -> str:
 
 
 def _is_permitted(user_id: str) -> bool:
-    return user_id in storage.feature_items("ai_summary_users")
+    return user_id in get_storage().feature_items("ai_summary_users")
 
 
 def handle(msg: Message) -> None:

@@ -2,15 +2,16 @@ from __future__ import annotations
 
 from robot_napcat.message import Message
 from robot_core.foundation.types import Type
+from robot_core.persistence.storage import get_storage
 from robot_napcat.api.utils import reply
 
-from plugins.core_group_admin.services.title_rules import storage, title_is_allowed
+from plugins.core_group_admin.services.title_rules import title_is_allowed
 
 
 def handle(msgs: Message) -> None:
     if not msgs.is_group or msgs.message_len != 1:
         return
-    if msgs.group_id in storage.feature_items("sup_group"):
+    if msgs.group_id in get_storage().feature_items("sup_group"):
         return
 
     text = msgs.messages[0]["data"]["text"]

@@ -15,7 +15,7 @@ README 列出的 `bot start`、`bot status`、`bot stop` 和 `tui` 在这个版�
 | `start` | 已有存活的 Bot 线程时拒绝重复启动。否则导入并构造 `Bot`，将全局 Reply 代理绑定到 `bot.reply`，加载插件，再启动运行 `bot.run` 的守护线程 `robot-bot`。 [启动和绑定](../robot_terminal/cli_core/bot_lifecycle.py#L31) · [Reply 代理](../robot_napcat/api/utils.py#L6) |
 | `status` | 根据线程是否存在、是否存活及 `bot.running` 显示未启动、运行中、连接或退出中、已停止。`bot.running` 反映 WebSocket 运行循环的状态，连接建立之前即可为真。 [状态查询](../robot_terminal/cli_core/bot_lifecycle.py#L91) · [WebSocketRuntime.start](../robot_core/websocket/runtime.py#L84) |
 | `stop` | 同步调用 `Bot.stop` 后再等待 Bot 线程，线程等待上限为 5 秒。若线程仍存活则保留引用，否则清空引用。退出 Shell 也会调用停止流程。 [CLI 停止](../robot_terminal/cli_core/bot_lifecycle.py#L56) · [Shell 退出](../robot_terminal/cli/app/shell.py#L90) |
-| `restart` | 先停止旧实例，若线程仍在退出则结束本次请求。旧线程退出后，`BotRuntimeReloader.reload` 使 import 缓存失效，并从 `sys.modules` 移除匹配的核心、NapCat 和插件模块，随后重新启动。 [CLI 重启](../robot_terminal/cli_core/bot_lifecycle.py#L82) · [模块重载](../robot_terminal/cli_core/runtime.py#L29) |
+| `restart` | 先停止旧实例，若线程仍在退出则结束本次请求。旧线程退出后，`BotRuntimeReloader.reload` 使 import 缓存失效，并从 `sys.modules` 移除匹配的核心、NapCat 和插件模块，随后重新启动。历史实现见 `33a63e6:robot_terminal/cli_core/runtime.py`。 |
 
 `BotServiceFactory.create_base_services` 已经参与装配，但分别构造 `Config()`、`get_storage()` 和 `Reply()`。Reply 继承的 `NapCatClient` 自行初始化配置，全局 Reply 代理由 CLI 绑定。消息统计线程在 Bot 构造时启动，调度线程在插件 `setup` 时启动。A01 才会统一配置、存储和 Reply 的装配，将线程启动移至运行阶段，增加 `robot run` 并改造 CLI 重启。 [当前工厂](../robot_core/application/factory.py#L29) · [NapCatClient](../robot_napcat/api/client.py#L105) · [统计线程](../robot_core/commands/services.py#L19) · [A01](robot_architecture_execution_plan.md#a01-统一应用入口与生命周期)
 

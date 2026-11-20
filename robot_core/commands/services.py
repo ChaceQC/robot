@@ -31,12 +31,18 @@ class MessageStatsRecorder:
         self._flush_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._closed = False
-        self._thread = threading.Thread(
-            target=self._worker,
-            name="robot-message-stats",
-            daemon=True,
-        )
-        self._thread.start()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        with self._pending_lock:
+            if self._closed or self._thread is not None:
+                return
+            self._thread = threading.Thread(
+                target=self._worker,
+                name="robot-message-stats",
+                daemon=True,
+            )
+            self._thread.start()
 
     def record(self, msg: Message) -> None:
         if not (msg.is_message and msg.is_group and msg.group_id and msg.user_id and msg.time):

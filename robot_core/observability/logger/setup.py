@@ -103,7 +103,7 @@ def enqueue_file_log(
     )
 
 
-logger = setup_logging()
+logger = logging.getLogger("robot")
 
 
 def get_logger(name: str | None = None) -> logging.Logger:

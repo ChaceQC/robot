@@ -8,8 +8,8 @@ class CliBannerPresenter:
     def body() -> str:
         return (
             "[cyan bold]Robot 管理 CLI[/cyan bold]\n"
-            "输入: [bold]start[/bold] / [bold]stop[/bold] / [bold]restart[/bold] / "
+            "输入: [bold]bot start[/bold] / [bold]bot stop[/bold] / [bold]bot restart[/bold] / "
             "[bold]messages[/bold] / [bold]command[/bold] / [bold]plugin[/bold] / "
             "[bold]table plugin_state[/bold]\n"
-            "[green]唯一入口是 CLI；查看与管理类命令会进入全屏 TUI[/green]"
+            "[green]查看日志和管理数据会进入全屏 TUI[/green]"
         )

@@ -102,12 +102,16 @@ class SimpleCache:
                 self._items.pop(key, None)
 
 
-class NapCatClient(Config):
-    def __init__(self) -> None:
-        super().__init__()
+class NapCatClient:
+    def __init__(self, config: Config | None = None) -> None:
+        self.config = config if config is not None else Config()
         self.session = requests.Session()
         self.cache = SimpleCache()
         self._api_transport: NapCatApiTransport | None = None
+
+    @property
+    def self_id(self) -> str:
+        return self.config.self_id
 
     def bind_api_transport(self, transport: NapCatApiTransport | None) -> None:
         self._api_transport = transport
@@ -157,12 +161,12 @@ class NapCatClient(Config):
         method: str,
         timeout: int | float,
     ) -> dict[str, Any]:
-        url = self.http_url + endpoint
+        url = self.config.http_url + endpoint
         try:
             if method == "GET":
-                resp = self.session.get(url, headers=self.http_headers, params=payload, timeout=timeout)
+                resp = self.session.get(url, headers=self.config.http_headers, params=payload, timeout=timeout)
             else:
-                resp = self.session.post(url, headers=self.http_headers, json=payload, timeout=timeout)
+                resp = self.session.post(url, headers=self.config.http_headers, json=payload, timeout=timeout)
             resp.raise_for_status()
             data = resp.json()
         except requests.RequestException as exc:

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
+from robot_core.foundation.paths import PLUGIN_DIR
 from robot_core.persistence.storage import SQLiteStorage, get_storage
 from robot_terminal.services.plugin_metadata import PluginMetadataScanner
 from robot_terminal.services.table_service import TerminalTableService
@@ -15,9 +17,9 @@ class DbManager:
     - `TerminalTableService`：业务表查询、插件状态操作和删除动作。
     """
 
-    def __init__(self, storage: SQLiteStorage | None = None) -> None:
-        self.storage = storage or get_storage()
-        self.metadata_scanner = PluginMetadataScanner()
+    def __init__(self, storage: SQLiteStorage | None = None, *, plugin_dir: Path = PLUGIN_DIR) -> None:
+        self.storage = storage if storage is not None else get_storage()
+        self.metadata_scanner = PluginMetadataScanner(plugin_dir)
         self.table_service = TerminalTableService(self.storage, self.metadata_scanner)
 
     @property

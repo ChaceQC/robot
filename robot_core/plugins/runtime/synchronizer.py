@@ -47,6 +47,6 @@ class PluginRuntimeSynchronizer:
                 result = self.loader.load(plugin)
                 if isinstance(result, LoadedPlugin):
                     registry.add(result)
-                elif isinstance(result, FailedPlugin):
-                    records.record(result)
+                    result = registry.start(result)
+                records.record(result)
         return registry.to_loaded_list(), records.failed

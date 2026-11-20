@@ -2,49 +2,24 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
-from typing import Any
-
-from robot_core.plugins.validation.feature_manifest.manifest_reader import PluginManifestFeatureReader
 
 
 class PluginFeatureScanner:
-    """从插件目录和 Python AST 推断插件小功能。"""
+    """从 Python AST 推断插件小功能。"""
 
-    def __init__(self, manifest_reader: PluginManifestFeatureReader | None = None) -> None:
-        self.manifest_reader = manifest_reader or PluginManifestFeatureReader()
-
-    def infer_plugin_features(self, plugin_dir: Path) -> dict[str, dict[str, Any]]:
-        result: dict[str, dict[str, Any]] = {}
-        if not plugin_dir.exists():
-            return result
-
-        for root in sorted(plugin_dir.iterdir()):
-            manifest_path = root / "plugin.json"
-            if not root.is_dir() or root.name.startswith("_") or not manifest_path.exists():
-                continue
-            manifest = self.manifest_reader.read_manifest(manifest_path)
-            plugin_name = self.manifest_reader.plugin_name(root, manifest)
-            result[plugin_name] = {
-                "features": self.infer_features_from_python(root),
-                "manifest_features": self.manifest_reader.manifest_features(root),
-            }
-        return result
-
-    def infer_features_from_python(self, root: Path) -> set[str]:
+    def infer_features_from_python(self, root: Path, *, entry: Path) -> set[str]:
+        paths = {entry}
+        paths.update(
+            path for path in root.rglob("*.py")
+            if path.name not in {"__init__.py", "base.py"} and "__pycache__" not in path.parts
+        )
         features: set[str] = set()
-        for path in sorted(root.rglob("*.py")):
-            if path.name in {"__init__.py", "base.py"}:
-                continue
-            if "__pycache__" in path.parts:
-                continue
-            features.update(self.infer_features_from_file(path))
+        for path in sorted(paths):
+            features.update(self.infer_features_from_file(path, is_entry=path == entry))
         return features
 
-    def infer_features_from_file(self, path: Path) -> set[str]:
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-        except Exception:
-            return set()
+    def infer_features_from_file(self, path: Path, *, is_entry: bool) -> set[str]:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
 
         class_features = self._class_feature_names(tree)
         command_calls = [node for node in ast.walk(tree) if self._is_command_call(node)]
@@ -61,7 +36,7 @@ class PluginFeatureScanner:
             return {self._normalize_feature_name(feature) for feature in explicit_features}
         if class_features:
             return class_features
-        if path.name == "main.py":
+        if is_entry:
             inferred_from_handler = {
                 value
                 for call in command_calls

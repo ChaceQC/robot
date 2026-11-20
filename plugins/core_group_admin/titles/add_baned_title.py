@@ -4,7 +4,7 @@ from robot_napcat.message import Message
 from robot_core.foundation.types import Type
 from robot_napcat.api.utils import reply
 
-from plugins.core_group_admin.services.title_rules import add_baned_title, baned_titles, normalize_mode
+from plugins.core_group_admin.services.title_rules import add_baned_title, get_baned_titles, normalize_mode
 
 
 def handle(msgs: Message) -> None:
@@ -36,7 +36,7 @@ def handle(msgs: Message) -> None:
         return
 
     baned_title = parts[2].strip()
-    if baned_title in baned_titles:
+    if baned_title in get_baned_titles():
         reply.send_group_msg(
             group_id=msgs.group_id,
             messages=[

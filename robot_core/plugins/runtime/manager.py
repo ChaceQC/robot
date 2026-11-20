@@ -46,6 +46,17 @@ class PluginManager:
             self.load_one(plugin)
         self.records.log_summary()
 
+    def start(self) -> None:
+        """激活已收集的插件启动回调。"""
+        registry = PluginRuntimeRegistry(self.bot, self.loaded)
+        failures: list[FailedPlugin] = []
+        for plugin in self.loaded:
+            failure = registry.start(plugin)
+            if failure is not None:
+                failures.append(failure)
+        self.records.replace_loaded(registry.to_loaded_list())
+        self.records.record_failures(failures)
+
     def sync_runtime(self) -> None:
         """同步 SQLite 中的插件启停/重载状态到当前运行中的 Bot。"""
 

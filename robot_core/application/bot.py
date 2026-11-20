@@ -1,17 +1,31 @@
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any
 
 from robot_core.application.factory import BotServiceFactory
 from robot_core.commands.command import Command
+from robot_core.observability import logger
+from robot_core.persistence.storage import SQLiteStorage
+from robot_core.persistence.storage.singleton import bind_storage, unbind_storage
 from robot_core.plugins.runtime.manager import PluginManager
+from robot_napcat.api.utils import bind_reply, unbind_reply
 
 
 class Bot(Command):
-    def __init__(self, service_factory: BotServiceFactory | None = None) -> None:
+    def __init__(
+        self,
+        service_factory: BotServiceFactory | None = None,
+        *,
+        storage: SQLiteStorage | None = None,
+    ) -> None:
         self.service_factory = service_factory or BotServiceFactory()
-        services = self.service_factory.create_base_services()
+        services = self.service_factory.create_base_services(storage)
+        self._owns_storage = storage is None
+        self._lifecycle_lock = threading.RLock()
+        self._stopping = threading.Event()
+        self._closed = False
         self.config = services.config
         self.storage = services.storage
         self.reply = services.reply
@@ -34,7 +48,11 @@ class Bot(Command):
         self.websocket_runtime.thread_safe_send(data)
 
     def process_pipeline(self, raw_json: str) -> None:
+        if self._stopping.is_set():
+            return
         result = self.event_pipeline.process(raw_json)
+        if self._stopping.is_set():
+            return
         if result == "offline":
             self.websocket_runtime.request_reconnect("收到 QQ 离线事件")
         elif result == "accepted":
@@ -42,22 +60,42 @@ class Bot(Command):
 
     def run(self) -> None:
         try:
-            self.plugin_coordinator.start()
-            self.websocket_runtime.run()
+            with self._lifecycle_lock:
+                if self._stopping.is_set():
+                    return
+                logger.configure(self.config.settings.log_level)
+                self.load_plugins()
+                self.stats_recorder.start()
+                self.plugin_coordinator.start()
+            self.websocket_runtime.run(self.stop)
         finally:
             self.shutdown()
 
     def stop(self) -> None:
-        try:
-            self.plugin_coordinator.shutdown()
-        finally:
-            self.websocket_runtime.stop()
+        with self._lifecycle_lock:
+            if self._stopping.is_set():
+                return
+            self._stopping.set()
+            self.websocket_runtime.stop_dispatch()
+            try:
+                self.plugin_coordinator.shutdown()
+                self.websocket_runtime.drain_events()
+            finally:
+                self.websocket_runtime.stop()
 
     def shutdown(self) -> None:
         try:
-            self.plugin_coordinator.shutdown()
+            self.stop()
         finally:
-            super().shutdown()
+            with self._lifecycle_lock:
+                if not self._closed:
+                    self._closed = True
+                    super().shutdown()
+                    unbind_reply(self.reply)
+                    unbind_storage(self.storage)
+                    self.reply.session.close()
+                    if self._owns_storage:
+                        self.storage.close()
 
     @property
     def running(self) -> bool:
@@ -92,4 +130,8 @@ class Bot(Command):
         return self.plugin_coordinator.manager
 
     def load_plugins(self, plugin_dir: str | Path | None = None) -> PluginManager:
+        if self.plugin_manager is not None:
+            return self.plugin_manager
+        bind_reply(self.reply)
+        bind_storage(self.storage)
         return self.plugin_coordinator.load_plugins(plugin_dir or self.plugin_dir)

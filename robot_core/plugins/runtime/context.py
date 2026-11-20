@@ -24,6 +24,13 @@ class PluginContext:
         self.reply = bot.reply
         self.storage = bot.storage
         self.logger = logger.get_logger(f"plugin.{plugin.name}")
+        self.startup_callbacks: list[Callable[[], None]] = []
+
+    def on_start(self, callback: Callable[[], None]) -> None:
+        """注册无参启动回调，由插件运行阶段按注册顺序执行。"""
+        if not callable(callback):
+            raise TypeError("on_start(callback) 需要可调用对象")
+        self.startup_callbacks.append(callback)
 
     def command(
         self,

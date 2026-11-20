@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from robot_core.observability import logger
-from robot_core.plugins.domain.models import LoadedPlugin
+from robot_core.plugins.domain.models import FailedPlugin, LoadedPlugin
 
 
 log = logger.get_logger("plugin_runtime")
@@ -29,6 +29,21 @@ class PluginRuntimeRegistry:
 
     def is_active(self, plugin_name: str) -> bool:
         return self.is_loaded(plugin_name) or self.has_commands(plugin_name)
+
+    def start(self, plugin: LoadedPlugin) -> FailedPlugin | None:
+        """执行待启动回调，启动失败时卸载该插件。"""
+        callbacks = plugin.startup_callbacks
+        plugin.startup_callbacks = ()
+        try:
+            for callback in callbacks:
+                callback()
+        except Exception as exc:
+            self.remove(plugin.name)
+            error = str(exc)
+            self.bot.storage.update_plugin_status(plugin.name, "failed", error)
+            log.exception("插件启动异常 name=%s path=%s", plugin.name, plugin.path)
+            return FailedPlugin(plugin.name, plugin.path, error)
+        return None
 
     def remove(self, plugin_name: str) -> int:
         removed = self.bot.remove_plugin_commands(plugin_name)

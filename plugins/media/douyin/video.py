@@ -28,14 +28,13 @@ from robot_napcat.api.utils import reply
 from robot_napcat.message import Message
 
 
-storage = get_storage()
 log = get_logger("plugin.media.douyin")
 
 
 def handle(msg: Message) -> None:
     if not msg.is_group:
         return
-    if msg.group_id not in storage.feature_items("bilibili_group"):
+    if msg.group_id not in get_storage().feature_items("bilibili_group"):
         return
     if msg.message_len != 1 or msg.messages[0]["type"] != Type.Msg.text:
         return

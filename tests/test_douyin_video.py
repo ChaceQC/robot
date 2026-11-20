@@ -490,11 +490,12 @@ class DouyinHandlerTests(unittest.TestCase):
         fake_client.__enter__.return_value = fake_client
         fake_client.get_video.return_value = post
         with (
-            patch("plugins.media.douyin.video.storage.feature_items", return_value={message.group_id}),
+            patch("plugins.media.douyin.video.get_storage") as get_storage,
             patch("plugins.media.douyin.video.DouyinClient", return_value=fake_client),
             patch("plugins.media.douyin.video.reply.set_message") as set_message,
             patch("plugins.media.douyin.video.reply.send_group_msg") as send_group_msg,
         ):
+            get_storage.return_value.feature_items.return_value = [message.group_id]
             handle(message)
         fake_client.download_video.assert_not_called()
         messages = set_message.call_args.args[0]
@@ -541,10 +542,7 @@ class DouyinHandlerTests(unittest.TestCase):
             fake_client.download_video.return_value = video_path
 
             with (
-                patch(
-                    "plugins.media.douyin.video.storage.feature_items",
-                    return_value={"1013277263"},
-                ),
+                patch("plugins.media.douyin.video.get_storage") as get_storage,
                 patch(
                     "plugins.media.douyin.video.DouyinClient",
                     return_value=fake_client,
@@ -552,6 +550,7 @@ class DouyinHandlerTests(unittest.TestCase):
                 patch("plugins.media.douyin.video.reply.set_message") as set_message,
                 patch("plugins.media.douyin.video.reply.send_group_msg"),
             ):
+                get_storage.return_value.feature_items.return_value = [message.group_id]
                 handle(message)
 
             self.assertFalse(video_path.exists())

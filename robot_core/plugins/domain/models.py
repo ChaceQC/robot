@@ -13,6 +13,7 @@ class LoadedPlugin:
     commands: int
     load_time: float
     cleanup: Callable[[], None] | None = None
+    startup_callbacks: tuple[Callable[[], None], ...] = ()
 
 
 @dataclass(slots=True)

@@ -14,10 +14,6 @@ class PluginManifestFeatureReader:
         features = manifest.get("features", {})
         return features if isinstance(features, dict) else {}
 
-    def plugin_name(self, root: Path, manifest: dict[str, Any]) -> str:
-        manifest_name = str(manifest.get("name") or root.name).strip().replace("-", "_")
-        return manifest_name or root.name.replace("-", "_")
-
     @staticmethod
     def read_manifest(manifest_path: Path) -> dict[str, Any]:
         try:

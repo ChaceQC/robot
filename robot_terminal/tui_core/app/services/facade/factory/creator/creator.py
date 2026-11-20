@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from robot_terminal.services.database import DbManager
 from robot_terminal.tui_core.app.services.actions import create_action_services
 from robot_terminal.tui_core.app.services.dependencies import create_base_dependencies
 from robot_terminal.tui_core.app.services.facade.assembler import TuiServicesAssembler
@@ -17,13 +18,14 @@ class TuiDefaultServicesCreator:
     def create(
         self,
         *,
+        db: DbManager,
         query_one: WidgetQuery,
         detail_updater: Callable[[int | None], None],
         rows_updater: Callable[[list[dict[str, Any]]], None],
         call_after_refresh: Callable[..., Any],
         log_bus: Any,
     ) -> TuiServices:
-        base = create_base_dependencies()
+        base = create_base_dependencies(db)
         actions = create_action_services(
             db=base.db,
             log_bus=log_bus,

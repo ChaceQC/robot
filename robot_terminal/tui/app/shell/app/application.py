@@ -6,6 +6,7 @@ from textual.app import ComposeResult
 from textual.message import Message
 
 from robot_core.observability import logger as robot_logger
+from robot_terminal.services.database import DbManager
 from robot_terminal.tui.app.shell.base import RobotTuiBase
 from robot_terminal.tui.app.shell.initializer import RobotTuiInitializer
 from robot_terminal.tui.app.shell.layout import RobotTuiLayoutAdapter
@@ -20,14 +21,21 @@ class LogBusEventArrived(Message):
 class RobotTui(RobotTuiBase):
     """Robot TUI Textual App。"""
 
-    def __init__(self, table: str = "plugin_state", *, mode: str = "table", log_channel: str = "message") -> None:
+    def __init__(
+        self,
+        table: str = "plugin_state",
+        *,
+        mode: str = "table",
+        log_channel: str = "message",
+        db: DbManager | None = None,
+    ) -> None:
         super().__init__()
         self._log_refresh_lock = threading.RLock()
         self._log_refresh_message_pending = False
         self._pending_log_channels: set[str] = set()
         self._log_event_unsubscribe = None
         RobotTuiInitializer.initialize(self, table=table, mode=mode, log_channel=log_channel)
-        RobotTuiServiceAssembler.assemble(self)
+        RobotTuiServiceAssembler.assemble(self, db=db if db is not None else DbManager())
 
     def compose(self) -> ComposeResult:
         yield from RobotTuiLayoutAdapter.compose()

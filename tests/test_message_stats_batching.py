@@ -30,9 +30,14 @@ def group_message(*, nickname: str = "测试用户"):
 
 
 class MessageStatsRecorderTests(unittest.TestCase):
-    def test_worker_is_started_during_initialization(self) -> None:
+    def test_worker_starts_once_when_activated(self) -> None:
         recorder = MessageStatsRecorder(FakeStatsStorage(), flush_interval=60)
         try:
+            self.assertIsNone(recorder._thread)
+            recorder.start()
+            thread = recorder._thread
+            recorder.start()
+            self.assertIs(recorder._thread, thread)
             self.assertTrue(recorder._thread.is_alive())
         finally:
             recorder.close()
@@ -57,6 +62,7 @@ class MessageStatsRecorderTests(unittest.TestCase):
     def test_background_worker_flushes_pending_stats(self) -> None:
         storage = FakeStatsStorage()
         recorder = MessageStatsRecorder(storage, flush_interval=0.05)
+        recorder.start()
 
         recorder.record(group_message())
 

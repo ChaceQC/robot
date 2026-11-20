@@ -4,12 +4,8 @@ import importlib.util
 import subprocess
 from typing import Any
 
-from robot_core.observability import logger
 from robot_core.foundation.paths import BASE_DIR
 from robot_core.plugins.domain.models import PluginDependency
-
-
-log = logger.get_logger("plugin_runtime")
 
 
 class PluginDependencyResolver:
@@ -54,6 +50,9 @@ class PluginDependencyResolver:
         return mapping.get(module, module.replace("_", "-"))
 
     def auto_install_dependency(self, package: str) -> None:
+        from robot_core.observability import logger
+
+        log = logger.get_logger("plugin_runtime")
         log.warning("插件缺失依赖，自动安装 package=%s", package)
         result = subprocess.run(
             ["uv", "add", package],

@@ -5,8 +5,8 @@ import re
 from robot_core.persistence.storage import get_storage
 
 
-storage = get_storage()
-baned_titles = storage.feature_map("baned_titles")
+def get_baned_titles() -> dict[str, object]:
+    return get_storage().feature_map("baned_titles")
 
 
 def normalize_mode(value: object) -> int:
@@ -18,7 +18,7 @@ def normalize_mode(value: object) -> int:
 
 
 def title_is_allowed(title: str) -> bool:
-    for baned_title, raw_mode in baned_titles.items():
+    for baned_title, raw_mode in get_baned_titles().items():
         mode = normalize_mode(raw_mode)
         if mode == 1 and baned_title in title:
             return False
@@ -34,10 +34,8 @@ def title_is_allowed(title: str) -> bool:
 
 
 def add_baned_title(title: str, mode: int) -> None:
-    baned_titles[title] = normalize_mode(mode)
-    storage.set_feature_item("baned_titles", title, baned_titles[title])
+    get_storage().set_feature_item("baned_titles", title, normalize_mode(mode))
 
 
 def delete_baned_title(title: str) -> None:
-    baned_titles.pop(title, None)
-    storage.delete_feature_item("baned_titles", title)
+    get_storage().delete_feature_item("baned_titles", title)
