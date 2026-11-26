@@ -1,95 +1,106 @@
 # Robot
 
-Robot 是接入 NapCatQQ 的 QQ 机器人。你可以在 QQ 里安排定时消息、管理群聊、解析视频链接，或者使用 AI 对话和生图。管理终端用于启停机器人、查看日志和管理插件。
+Robot 是接入 NapCatQQ 的 QQ 机器人。群成员可以查天气、看发言排行和解析视频，机器人主人可以管理群聊和安排定时提醒。接入模型后，还可以在 QQ 里对话、生成和编辑图片。
 
-## 连接 NapCat
+[首次启动](#启动) · [开通功能](#开通功能) · [日常管理](#日常管理) · [排查与升级](#排查与升级)
 
-准备一个已在 NapCatQQ 登录的机器人账号，并安装 uv。项目使用 Python 3.13，可由 uv 安装。 [NapCatQQ](https://github.com/NapNeko/NapCatQQ) · [安装 uv](https://docs.astral.sh/uv/getting-started/installation/)
+## 在 QQ 里使用
 
-在 NapCat 中启用 OneBot 11 的 HTTP 服务器和正向 WebSocket 服务器。消息格式选「数组」，这样 Robot 可以识别图片、引用和 @。在 Robot 仓库根目录创建 UTF-8 编码的 `config.ini`。
+给机器人发送 `#功能菜单`，查看已加载的命令和各自的权限要求。
 
-```ini
-[Bot]
-host = 127.0.0.1
-http_port = 3000
-ws_port = 3001
-http_token =
-ws_token =
-self_id = 1000000001
+| 想做什么 | 发给机器人 |
+| --- | --- |
+| 查天气 | `#天气 杭州` |
+| 掷三个六面骰 | `#roll 3d6` |
+| 看今天的群发言排行 | 在群里发 `#今日发言排行` |
+| 搜索 B 站视频 | `#B站 手冲咖啡` |
+| 解析视频 | 在已开通解析的群里发 B 站或抖音视频链接，也可发 B 站 QQ 分享卡片 |
+| 和 AI 聊天 | `#ds 推荐三个周末活动`，也可以把前缀换成 `#luna`。发下一条消息时带上前缀即可追问 |
+| 生成或编辑图片 | `#gpt 画一只戴围巾的橘猫`。编辑时，附上或引用图片，再用 `#gpt` 描述改动。发送 `#gpt 重发` 可取回已保存的结果 |
 
-[Owner]
-id = 1000000002
-```
-
-`host` 和端口填 NapCat 的实际地址与端口。若 NapCat 设置了访问令牌，填入对应的 `http_token` 或 `ws_token`。把 `self_id` 换成机器人的 QQ 号，把 `[Owner]` 的 `id` 换成用于管理机器人的 QQ 号。部署时也可以用 `ROBOT_BOT_HOST`、`ROBOT_BOT_HTTP_TOKEN`、`ROBOT_BOT_WS_TOKEN`、`ROBOT_OWNER_ID` 等环境变量覆盖本地配置。
+AI 命令需要先配置对应的聊天或图片服务。 [开通功能](#开通功能)
 
 ## 启动
 
-在仓库根目录安装依赖并打开管理终端。
+准备一个已登录 NapCatQQ 的机器人账号和 uv。项目使用 Python 3.13，可由 uv 安装。 [NapCatQQ](https://github.com/NapNeko/NapCatQQ) · [安装 uv](https://docs.astral.sh/uv/getting-started/installation/)
 
-```powershell
-uv sync --locked
-uv run --no-sync robot-cli
-```
+1. 在 NapCat 的 OneBot 11 网络配置中启用 **HTTP 服务器**和**正向 WebSocket 服务器**。消息格式选「数组」，以便 Robot 读取图片、引用和 @。
+2. 在仓库根目录创建 UTF-8 编码的 `config.ini`。将示例中的主机、端口和令牌换成 NapCat 实际设置的值。NapCat 和 Robot 在同一台机器上运行时可用 `127.0.0.1`。
 
-在 `robot>` 提示符下启动并查看状态。
+   ```ini
+   [Bot]
+   host = 127.0.0.1
+   http_port = 3000
+   ws_port = 3001
+   http_token =
+   ws_token =
+   self_id = 1000000001
 
-```text
-bot start
-bot status
-```
+   [Owner]
+   id = 1000000002
+   ```
 
-用 `[Owner]` 中的 QQ 号私聊机器人，发送 `#测试`。收到「收到了测试消息！」即可确认机器人能接收命令和回复。
+   `self_id` 填机器人的 QQ 号，`[Owner]` 下的 `id` 填你用来管理机器人的 QQ 号。没有设置访问令牌的服务可以留空对应的令牌字段。
+3. 在仓库根目录安装依赖并打开管理终端。
 
-需要直接在终端运行机器人时，使用前台入口，按 Ctrl+C 停止。同一个账号选用一种运行方式。
+   ```powershell
+   uv sync --locked
+   uv run --no-sync robot-cli
+   ```
 
-```powershell
-uv run --no-sync robot run
-```
+   在 `robot>` 提示符下输入 `bot start`。用 `[Owner]` 指定的 QQ 号私聊机器人并发送 `#测试`，收到「收到了测试消息！」即完成接入。
 
-## QQ 常用命令
+部署时可用大写的 `ROBOT_BOT_<字段名>` 覆盖 `[Bot]` 配置，例如 `ROBOT_BOT_HOST` 和 `ROBOT_BOT_WS_TOKEN`。主人 QQ 号可用 `ROBOT_OWNER_ID` 覆盖。
 
-| 发给机器人 | 用途 |
+## 开通功能
+
+使用 AI 前，在启动 Robot 的环境里设置所需变量。
+
+| 要开通的功能 | 需要配置 |
 | --- | --- |
-| `#功能菜单` | 查看可用功能和命令。 |
-| `#定时消息` | 主人查看定时任务用法。发送 `#定时消息 查看任务列表` 查看现有任务。 |
-| `#ds 你好` 或 `#luna 你好` | 使用已配置的聊天模型，后续提问沿用当前 QQ 号的对话。 |
-| `#gpt 画一只蓝色小鸟` | 使用已配置的图片服务生图。发命令时附图或引用图片可以编辑。 |
-| `#gpt 重发` | 重发自己已保存的图片。 |
-| B 站视频链接或 QQ 分享卡片 | 在已开启解析的群里解析视频。 |
+| `#ds` 对话 | 设置 `DS_API_KEY`。使用自定义服务地址时再设 `DS_BASE_URL` |
+| `#luna` 对话 | 设置 `LUNA_KEY` 和 `LUNA_URL` |
+| `#gpt` 生图与编辑 | 设置 `GPT_IMAGE_API_KEY` 和 `GPT_IMAGE_BASE_URL` |
 
-要在下一次 20:30 收到一条私聊提醒，主人可以把下方的 `你的QQ号` 替换成自己的 QQ 号再发送。时间按 Robot 所在机器的时区计算。
+模型选择、图文追问和 GIF 用法见完整指南。 [AI 对话与图片指南](docs/ai_talk_usage.md)
+
+- **群内视频解析。** 在管理终端输入 `table feature_items`，按 `n` 新增一行。`namespace` 填 `bilibili_group`，`item` 填群号，`value` 填 `true`。B 站登录 Cookie 按 `cookie: ...` 格式保存在本地 `plugins/media/bilibili/cookies.txt`。
+- **绕口令等 52vmy 功能。** 设置 `ROBOT_VMY_API_TOKEN`，也可填写本地 `config.ini` 中 `[Vmy]` 下的 `api_token`。
+
+## 日常管理
+
+| 在 `robot>` 输入 | 用途 |
+| --- | --- |
+| `bot status` | 查看当前终端里的 Bot 运行状态 |
+| `bot restart` | 重启 Bot，并重新读取配置和插件代码 |
+| `bot stop`、`exit` | 停止 Bot，或停止 Bot 并退出管理终端 |
+| `plugin` | 查看插件状态，按 `e` 修改启用配置，按 `l` 请求重载 |
+| `scheduler` | 管理在线定时任务。选中一行后按 `p` 暂停、`u` 恢复、`d` 删除 |
+| `tables`、`table <表名>` | 查找和打开业务表。停机后也可用 `table scheduled_state` 查看已保存的调度快照 |
+| `messages`、`command` | 查看消息日志或命令日志。按 `a` 切到全部日志 |
+
+在表格或日志界面按 `q` 返回命令提示符，输入 `help` 查看终端命令。需要前台运行时，可在仓库根目录执行 `uv run --no-sync robot run`，用 Ctrl+C 停止。同一个 QQ 账号选择一种运行方式。
+
+主人可以用 `#添加管理员 QQ号` 将指定账号加入 Robot 的管理员名单。执行禁言等群管命令时，机器人账号也需要具备 QQ 群里的对应权限。
+
+### 添加一条定时提醒
+
+主人可以发 `#定时消息` 查看用法。把下方的 `你的QQ号` 换成自己的号码，可以在下一次 20:30 收到一条私聊提醒。执行时间以 Robot 所在机器的时区为准。
 
 ```text
 #定时消息 添加 1 2 20:30:00 1 你的QQ号 记得备份
 ```
 
-## 终端管理
-
-| 在 `robot>` 输入 | 可以做什么 |
-| --- | --- |
-| `bot status`、`bot stop`、`bot restart` | 查看状态、停止机器人或重新读取配置并启动。 |
-| `plugin` | 查看插件及加载状态，按界面提示启用、禁用或请求重载。 |
-| `scheduler` | 查看与 QQ 命令共用的在线任务。选中一行，按 `p` 暂停、`u` 恢复、`d` 删除、`q` 返回。 |
-| `tables`、`table <表名>` | 查看业务数据。机器人停止后可用 `table scheduled_state` 查看已保存的调度快照。 |
-| `messages`、`command` | 分别查看消息日志和命令日志。 |
-| `help`、`exit` | 查看终端帮助，或停止机器人并退出终端。 |
-
-## 可选服务
-
-AI 对话和生图通过机器人进程的环境变量配置。使用前按所需功能设置模型地址和凭据。 [AI 对话、生图与编辑指南](docs/ai_talk_usage.md)
-
-- 使用 52vmy 的功能从 `ROBOT_VMY_API_TOKEN` 或本地 `config.ini` 的 `[Vmy]` 中读取 `api_token`。
-- B 站视频解析从本地 `plugins/media/bilibili/cookies.txt` 读取登录 Cookie。
+发 `#定时消息 查看任务列表` 或打开终端的 `scheduler`，都可以查看这条任务。
 
 ## 排查与升级
 
-- 机器人迟迟没有连接时，检查 NapCat 是否已登录，以及 HTTP 和 WebSocket 服务的地址、端口和令牌是否与配置一致。用 `messages` 查看连接记录。
-- 能连接但 `#测试` 没有回复时，核对发送者是否为主人或管理员，并在 `plugin` 中检查基础命令是否已加载。用 `command` 查看命令处理结果。
-- `uv run --no-sync robot-cli --check-build` 可检查插件声明。要查看 AI 配置是否就绪，可运行下面的只读检查。
+- **QQ 里收不到回复。** 在 `messages` 界面按 `a`，查看是否有「WebSocket 连接已建立」。连接失败时，核对 NapCat 登录状态以及两种服务的地址、端口和令牌。
+- **已连接，命令没有执行。** 在 `command` 查看命令处理记录，再用 `plugin` 检查对应插件是否加载。`#测试` 需要主人或管理员权限。
+- **配置了 AI 但用不了。** 在启动 Robot 的环境中运行下面的只读检查，查看必需变量是否已配置及数据库准备状态。
 
 ```powershell
 uv run --no-sync python -X utf8 -B scripts/check_ai_talk_readiness.py
 ```
 
-默认数据文件为 `data/robot.sqlite3`。升级前停止机器人并备份数据库。更新代码或修改启动环境变量后，退出原终端，再按启动步骤打开新进程。 [备份、上线与回退步骤](docs/robot_architecture_a06_delivery.md#a06c-上线与回退)
+升级前停止 Robot 并备份数据库，默认文件为 `data/robot.sqlite3`。更新代码后，用 `uv sync --locked` 同步依赖，可用 `uv run --no-sync robot-cli --check-build` 检查插件声明。从新进程按启动步骤运行 Robot，使新代码和环境变量生效。 [备份与回退步骤](docs/robot_architecture_a06_delivery.md#a06c-上线与回退)

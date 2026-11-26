@@ -7,6 +7,7 @@ from rich.console import Console
 
 from robot_core.application.factory import BotServiceFactory
 from robot_core.observability import logger as robot_logger
+from robot_core.plugins.discovery.importer import PluginModuleImporter
 from robot_terminal.services.database import DbManager
 
 if TYPE_CHECKING:
@@ -83,8 +84,9 @@ class BotLifecycleController:
                 self.console.print("[green]Bot 已停止[/green]")
 
     def restart(self) -> None:
-        self.console.print("[cyan]正在按最新配置重启 Bot...[/cyan]")
+        self.console.print("[cyan]正在重新读取配置和插件代码并重启 Bot...[/cyan]")
         self.stop(silent=True)
+        PluginModuleImporter.invalidate_cache(self.db.metadata_scanner.plugin_dir)
         self.start()
 
     def status(self) -> None:

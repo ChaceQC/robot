@@ -1,17 +1,25 @@
 import requests
 
-from robot_core.configuration.vmy import get_vmy_api_token
 from robot_napcat.message import Message
 from robot_core.foundation.types import Type
 from robot_napcat.api.utils import reply
 
 
 def handle(msgs: Message):
-    url = f"https://apii.52vmy.cn/api/wl/yan/kfc?token={get_vmy_api_token()}"
-    resp = requests.get(url, verify=False)
-    resp_json = resp.json()
-    if resp_json["code"] == 200:
-        text = resp_json["content"]
+    try:
+        resp = requests.get("https://v1.apizero.cn/api/crazy-thursday", timeout=5)
+        resp.raise_for_status()
+        resp_json = resp.json()
+    except requests.RequestException:
+        resp_json = None
+
+    data = (
+        resp_json.get("data")
+        if isinstance(resp_json, dict) and resp_json.get("code") == 0
+        else None
+    )
+    text = data.get("text") if isinstance(data, dict) else None
+    if isinstance(text, str) and text:
         if msgs.is_group:
             reply.send_group_msg(
                 group_id=msgs.group_id,

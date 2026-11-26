@@ -5,7 +5,6 @@ import threading
 import time
 from datetime import datetime
 
-from robot_core.configuration.vmy import get_vmy_api_token
 from robot_napcat.message import Message
 from robot_core.foundation.types import Type
 from robot_napcat.api.utils import reply
@@ -63,7 +62,7 @@ def _is_black(user_id: str) -> bool:
 
 
 def _notify_refused(group_id: str, user_id: str, text: str) -> None:
-    avatar = f"https://apii.52vmy.cn/api/avath/qq?token={get_vmy_api_token()}&qq={user_id}"
+    avatar = f"https://q1.qlogo.cn/g?b=qq&nk={user_id}&s=640"
     for with_image in (True, True, False):
         try:
             messages = [(Type.Msg.text, text)]

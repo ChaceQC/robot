@@ -1,24 +1,59 @@
 import requests
 
-from robot_core.configuration.vmy import get_vmy_api_token
-from robot_napcat.message import Message
 from robot_core.foundation.types import Type
 from robot_napcat.api.utils import reply
+from robot_napcat.message import Message
+
+
+COMMAND = "#百科 "
 
 
 def handle(msgs: Message):
-    query = "#百科 ".join(msgs.messages[0]["data"]["text"].split("#百科 ")[1:])
-    resp = requests.get(
-        url=f"https://apii.52vmy.cn/api/query/baike?token={get_vmy_api_token()}&word={query}",
-        verify=False,
-    )
-    resp_json = resp.json()
-    if resp_json["code"] == 200:
+    query = ""
+    for segment in msgs.messages:
+        if segment.get("type") == Type.Msg.text:
+            text = str(segment.get("data", {}).get("text", "")).lstrip()
+            if text.startswith(COMMAND):
+                query = text[len(COMMAND):].strip()
+                break
+
+    pages = []
+    if query:
+        try:
+            resp = requests.get(
+                "https://zh.wikipedia.org/w/api.php",
+                params={
+                    "action": "query",
+                    "generator": "search",
+                    "gsrsearch": query,
+                    "gsrnamespace": 0,
+                    "gsrlimit": 1,
+                    "prop": "extracts|info",
+                    "exintro": 1,
+                    "explaintext": 1,
+                    "exchars": 600,
+                    "inprop": "url",
+                    "redirects": 1,
+                    "variant": "zh-cn",
+                    "format": "json",
+                    "formatversion": 2,
+                },
+                headers={"User-Agent": "ChaceQC-Robot/0.1.0 (https://github.com/ChaceQC/robot)"},
+                timeout=5,
+            )
+            resp.raise_for_status()
+            pages = resp.json().get("query", {}).get("pages", [])
+        except requests.RequestException:
+            pages = []
+
+    page = pages[0] if pages else {}
+    extract, url = page.get("extract"), page.get("fullurl")
+    if extract and url:
         messages = [
             (Type.Msg.text, "\n"),
-            (Type.Msg.text, resp_json["data"]["text"]),
+            (Type.Msg.text, extract),
             (Type.Msg.text, "\n"),
-            (Type.Msg.text, f"网址：{resp_json['data']['url']}"),
+            (Type.Msg.text, f"网址：{url}"),
         ]
         if msgs.is_group:
             reply.send_group_msg(
@@ -41,4 +76,4 @@ def handle(msgs: Message):
 
 
 def register(context):
-    context.command(context.CmdType.text, handle, "#百科 ", context.Permission.users)
+    context.command(context.CmdType.text, handle, COMMAND, context.Permission.users)

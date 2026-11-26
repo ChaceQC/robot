@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 import threading
 import unittest
 from io import StringIO
@@ -13,7 +14,6 @@ from unittest.mock import Mock, patch
 from rich.console import Console
 from textual.widgets import DataTable
 
-from plugins.scheduler.services import task_models, task_scheduler
 from robot_core.application.factory import BotServiceFactory
 from robot_core.application.services import BotPluginCoordinator
 from robot_core.configuration.config import Config
@@ -29,8 +29,62 @@ from tests.fixtures.scheduler_legacy_snapshot import LEGACY_SCHEDULER_SNAPSHOT
 
 
 class ArchitectureA02CliTests(unittest.TestCase):
+    def test_cli_restart_reads_updated_plugin_submodule(self) -> None:
+        root = Path(self.enterContext(TemporaryDirectory()))
+        plugin_dir = root / "restart_fixture_plugins"
+        plugin = plugin_dir / "sample"
+        plugin.mkdir(parents=True)
+        (plugin_dir / "__init__.py").write_text("", encoding="utf-8")
+        (plugin / "__init__.py").write_text("", encoding="utf-8")
+        (plugin / "plugin.json").write_text('{"name": "sample"}', encoding="utf-8")
+        (plugin / "main.py").write_text(
+            'from restart_fixture_plugins.sample import feature\n'
+            'def setup(context):\n'
+            '    context.command(context.CmdType.text, feature.handle, "#sample")\n',
+            encoding="utf-8",
+        )
+        feature = plugin / "feature.py"
+        feature.write_text('def handle(message): return "before"\n', encoding="utf-8")
+        self.enterContext(patch.dict(sys.modules))
+        self.enterContext(patch.object(sys, "path", [str(root), *sys.path]))
+        factory = BotServiceFactory(Config(ConfigStore(root / "absent.ini", environ={
+            "ROBOT_STORAGE_DATABASE": str(root / "robot.db"),
+            "ROBOT_PLUGINS_DIRECTORY": str(plugin_dir),
+        })))
+        ready = threading.Event()
+
+        def runtime(*_args, **_kwargs):
+            stopped = threading.Event()
+
+            def run(_stop_application):
+                ready.set()
+                stopped.wait()
+
+            return Mock(run=run, stop=stopped.set)
+
+        self.enterContext(patch.object(factory, "create_websocket_runtime", side_effect=runtime))
+        self.enterContext(patch("robot_terminal.cli_core.bot_lifecycle.BotServiceFactory", return_value=factory))
+        self.enterContext(patch("robot_core.application.bot.logger.configure"))
+        self.enterContext(patch("robot_terminal.cli.app.shell.BASE_DIR", root))
+        self.enterContext(patch("robot_terminal.cli.app.shell.console", Console(file=StringIO())))
+        shell = RobotShell()
+        self.addCleanup(shell.shutdown)
+
+        shell.handle("bot start")
+        self.assertTrue(ready.wait(3))
+        [command] = shell.bot_controller.bot.command_router.entries
+        self.assertEqual(command.handler(None), "before")
+
+        feature.write_text('def handle(message): return "after restart"\n', encoding="utf-8")
+        ready.clear()
+        shell.handle("bot restart")
+        self.assertTrue(ready.wait(3))
+        [command] = shell.bot_controller.bot.command_router.entries
+        self.assertEqual(command.handler(None), "after restart")
+
     def test_cli_manages_old_tasks_and_reload_waits_for_delivery(self):
         root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.dict(sys.modules))
         config = Config(ConfigStore(root / "absent.ini", environ={
             "ROBOT_STORAGE_DATABASE": str(root / "scheduler.db"),
             "ROBOT_PLUGINS_DIRECTORY": str(PLUGIN_DIR),
@@ -60,8 +114,7 @@ class ArchitectureA02CliTests(unittest.TestCase):
         self.enterContext(patch.object(BotPluginCoordinator, "_sync_loop", return_value=None))
 
         clock = Mock(return_value=1_700_000_000.0)
-        self.enterContext(patch.object(task_models, "time", SimpleNamespace(time=clock)))
-        self.enterContext(patch.object(task_scheduler, "time", SimpleNamespace(time=clock, sleep=lambda _: None)))
+        self.enterContext(patch("time.time", clock))
         send = self.enterContext(patch.object(Reply, "send_private_msg"))
 
         shell = RobotShell()

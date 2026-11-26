@@ -1,4 +1,3 @@
-from robot_core.configuration.vmy import get_vmy_api_token
 from robot_napcat.message import Message
 from robot_core.foundation.types import Type
 from robot_napcat.api.utils import reply
@@ -12,7 +11,7 @@ def handle(msgs: Message):
         if item["type"] == Type.Msg.at:
             user_id = item["data"]["qq"]
             break
-    url = f"https://apii.52vmy.cn/api/avath/qq?token={get_vmy_api_token()}&qq={user_id}"
+    url = f"https://q1.qlogo.cn/g?b=qq&nk={user_id}&s=640"
     reply.send_group_msg(
         group_id=msgs.group_id,
         messages=[
